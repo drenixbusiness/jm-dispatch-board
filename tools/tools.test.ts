@@ -1,0 +1,269 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { computeCounters } from '@jm/shared';
+import { FakeSheets } from '../apps/server/src/sheets/fake.js';
+import { BOARD_TAB_ORDER } from '../apps/server/src/sheets/layout.js';
+import { setupBoard, setupLogs, setupUsers } from '../apps/server/src/setup/setup.js';
+import { verifyPassword } from '../apps/server/src/auth/passwords.js';
+import { parseOriginalSheet } from './migrate/parse.js';
+import { migrate } from './migrate/core.js';
+import { setSheetMode } from './sheet-mode/core.js';
+import { createAdmin } from './create-admin/core.js';
+
+const B = 'board-0000000001';
+const U = 'users-000000001';
+const L = 'logs-0000000001';
+const OPTS = {
+  dryRun: false,
+  reset: false,
+  ownerEmail: 'owner@example.com',
+  serviceEmail: 'sa@example.iam.gserviceaccount.com',
+};
+
+async function fresh() {
+  const fake = new FakeSheets([B, U, L]);
+  const lines: string[] = [];
+  return { fake, lines, out: (l: string) => lines.push(l) };
+}
+
+/** A synthetic export in the shape the parser expects (the real file was not available). */
+function sampleExport(): string {
+  const mix: [string, number][] = [
+    ['READY', 3],
+    ['RESERVED', 3],
+    ['DISPATCHED', 6],
+    ['ENROUTE', 17],
+    ['AT THE DEL', 1],
+    ['COVERED', 1],
+    ['SHOP', 5],
+    ['HOME', 17],
+    ['REST', 1],
+    ['TRUCK ISSUE', 1],
+  ];
+  const statuses = mix.flatMap(([s, n]) => Array.from({ length: n }, () => s));
+  const names = ['MAGNUS', 'FRANK', 'THEO', 'BOB/GEORGE', 'JOHN', 'DAVE', 'SHAWN'];
+  const out: string[] = ['Today', 'Joshua Meuzelaar LLC | MC 1031523', '+----+'];
+  out.push(
+    '| q | Driver | Unit | EQ | Phone Number | Status | Load | ETA | Origin | Destination | Total | Plan Reach | Notes | Dispatch | O |',
+  );
+  let n = 0;
+  names.forEach((g, gi) => {
+    out.push(`| Main Disp: ${g}   Main Upd: DAVE/Oqiljon   Afterhours: Avazbek |`);
+    for (let k = 0; k < 8 && n < statuses.length; k++, n++) {
+      const team = n % 9 === 0 ? ' & Partner ' + n : '';
+      out.push(
+        `| W | Driver ${n}${team} | #${['01', '04', '7748', '1212'][n % 4]} | V | (630) 270-${String(6400 + n)} | ${statuses[n]} | 123 |  | Chicago, IL | Dallas, TX | $1,100.00 | | note | ${gi + 1} | |`,
+      );
+    }
+  });
+  out.push('| UPCOMING |');
+  out.push('| | New Guy | 900 | V | | UPCOMING | | | | | | | | | |');
+  out.push('| | Other New | 901 | R | | | | | | | | | | | |');
+  out.push('Total', '| ignored | table |');
+  return out.join('\n');
+}
+
+describe('setup-sheets', () => {
+  it('creates all tabs in order, seeds, hides technical tabs and protects', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    expect(fake.tabTitles(B)).toEqual([...BOARD_TAB_ORDER]);
+    expect(fake.peek(B, "'Statuses'!A2:A18").map((r) => r[0])).toHaveLength(17);
+    expect(fake.peek(B, "'Dispatchers'!B2:B8").map((r) => r[0])).toEqual([
+      'MAGNUS',
+      'FRANK',
+      'THEO',
+      'BOB/GEORGE',
+      'JOHN',
+      'DAVE',
+      'SHAWN',
+    ]);
+    expect(fake.peek(B, "'Settings'!A2:B10").find((r) => r[0] === 'plan_reach')?.[1]).toBe('8000');
+    expect(fake.peekSheet(B, 'Trucks')?.hidden).toBe(true);
+    expect(fake.peekSheet(B, 'Today')?.hidden).toBe(false);
+    const today = fake.peekSheet(B, 'Today');
+    expect([0, 15, 16, 17].every((c) => today?.hiddenCols.has(c))).toBe(true);
+    expect(today?.conditionalFormats).toHaveLength(17);
+    expect(today?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(2);
+    expect(today?.protectedRanges.filter((p) => !p.warningOnly).length).toBeGreaterThanOrEqual(5);
+    expect(fake.peekSheet(B, 'Yesterday')?.protectedRanges).toHaveLength(1);
+  });
+
+  it('is idempotent: a second run keeps data and does not duplicate tabs, rules or protections', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.humanEdit(B, 'Trucks', 'A2', 'T001');
+    fake.humanEdit(B, 'Settings', 'B3', '9000');
+    await setupBoard(fake, B, OPTS, out);
+    expect(fake.tabTitles(B)).toEqual([...BOARD_TAB_ORDER]);
+    expect(fake.peek(B, "'Trucks'!A2")[0]?.[0]).toBe('T001');
+    expect(fake.peek(B, "'Settings'!B3")[0]?.[0]).toBe('9000');
+    expect(fake.peekSheet(B, 'Today')?.conditionalFormats).toHaveLength(17);
+    expect(fake.peekSheet(B, 'Today')?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(
+      2,
+    );
+  });
+
+  it('--dry-run writes nothing', async () => {
+    const { fake, lines, out } = await fresh();
+    await setupBoard(fake, B, { ...OPTS, dryRun: true }, out);
+    await setupUsers(fake, U, { ...OPTS, dryRun: true }, out);
+    expect(fake.calls.filter((c) => c.type === 'write')).toHaveLength(0);
+    expect(lines.some((l) => l.includes('add tab "Today"'))).toBe(true);
+  });
+
+  it('--reset recreates the tabs', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.humanEdit(B, 'Trucks', 'A2', 'T001');
+    await setupBoard(fake, B, { ...OPTS, reset: true }, out);
+    expect(fake.tabTitles(B)).toEqual([...BOARD_TAB_ORDER]);
+    expect(fake.peek(B, "'Trucks'!A2:A")).toHaveLength(0);
+  });
+
+  it('Users and Logs headers', async () => {
+    const { fake, out } = await fresh();
+    await setupUsers(fake, U, OPTS, out);
+    await setupLogs(fake, L, { ...OPTS, now: new Date('2026-11-12T12:00:00Z') }, out);
+    expect(fake.peek(U, "'Users'!A1:J1")[0]?.[3]).toBe('password_hash');
+    expect(fake.tabTitles(L)).toContain('Logs_2026-11');
+  });
+});
+
+describe('migrate', () => {
+  it('parses the export, splits team drivers, normalizes units/phones, maps dispatchers', () => {
+    const p = parseOriginalSheet(sampleExport());
+    expect(p.problems).toEqual([]);
+    expect(p.trucks).toHaveLength(57);
+    const first = p.trucks[0];
+    expect(first).toMatchObject({
+      unit: '01',
+      phone: '6302706400',
+      dispatchNo: 1,
+      groupName: 'MAGNUS',
+    });
+    expect(first?.driverNames).toEqual(['Driver 0', 'Partner 0']);
+    expect(p.trucks.filter((t) => t.upcoming)).toHaveLength(2);
+  });
+
+  it('the sample gives the 6 Nov counters', () => {
+    const p = parseOriginalSheet(sampleExport());
+    expect(
+      computeCounters(p.trucks.map((t) => ({ status: t.status || 'UPCOMING' }))),
+    ).toMatchObject({
+      ready: 3,
+      reserved: 3,
+      dispatched: 6,
+      enroute: 17,
+      shop: 5,
+      reupdate: 0,
+      home: 17,
+      active: 31,
+      total: 55,
+    });
+  });
+
+  const real = join(process.cwd(), 'docs', 'original-sheet.txt');
+  it.skipIf(!existsSync(real))(
+    'the REAL 6 Nov export gives Ready 3, Reserved 3, Dispatched 6, Enroute 17, Shop 5, Reupdate 0, Home 17, Active 31, Total 55',
+    () => {
+      const p = parseOriginalSheet(readFileSync(real, 'utf8'));
+      expect(
+        computeCounters(p.trucks.map((t) => ({ status: t.status || 'UPCOMING' }))),
+      ).toMatchObject({
+        ready: 3,
+        reserved: 3,
+        dispatched: 6,
+        enroute: 17,
+        shop: 5,
+        reupdate: 0,
+        home: 17,
+        active: 31,
+        total: 55,
+      });
+    },
+  );
+
+  it('dry-run reports and writes nothing; real run writes only Trucks and Drivers; refuses a second run', async () => {
+    const { fake, lines, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.calls = [];
+    const parsed = parseOriginalSheet(sampleExport());
+    await migrate(fake, B, parsed, { dryRun: true }, out);
+    expect(fake.calls.filter((c) => c.type === 'write')).toHaveLength(0);
+    expect(lines.some((l) => l.includes('Trucks: 57'))).toBe(true);
+    await migrate(fake, B, parsed, { dryRun: false }, out);
+    expect(fake.peek(B, "'Trucks'!A2:F")).toHaveLength(57);
+    expect(fake.peek(B, "'Trucks'!A2:F")[0]).toEqual(['T001', '01', 'V', 'D1', 1, 'TRUE']);
+    expect(fake.peek(B, "'Trucks'!A57:F58").map((r) => r[3])).toEqual(['', '']);
+    expect(fake.peek(B, "'Drivers'!A2:E").length).toBeGreaterThan(57);
+    expect(fake.peek(B, "'Today'!A5:A")).toHaveLength(0);
+    await expect(migrate(fake, B, parsed, { dryRun: false }, out)).rejects.toThrow(
+      /already contain data/,
+    );
+  });
+
+  it('reports rows it cannot map', async () => {
+    const text = sampleExport()
+      .replace('Main Disp: FRANK', 'Main Disp: NOBODY')
+      .replace(/\| 2 \| \|/g, '|  | |');
+    const p = parseOriginalSheet(text);
+    const { fake, lines, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    await migrate(fake, B, p, { dryRun: true }, out);
+    expect(lines.some((l) => l.startsWith('Could not map'))).toBe(true);
+  });
+});
+
+describe('sheet-mode', () => {
+  it('on: sets Settings.mode=SHEET and removes the warning protection; off restores it', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    const opts = {
+      dryRun: false,
+      ownerEmail: OPTS.ownerEmail,
+      serviceEmail: OPTS.serviceEmail,
+      actor: 'test',
+    };
+    await setSheetMode(fake, B, true, opts, out);
+    expect(fake.peek(B, "'Settings'!A2:B2")[0]).toEqual(['mode', 'SHEET']);
+    expect(fake.peekSheet(B, 'Today')?.protectedRanges.some((p) => p.warningOnly)).toBe(false);
+    expect(fake.peekSheet(B, 'Today')?.protectedRanges.some((p) => !p.warningOnly)).toBe(true);
+    await setSheetMode(fake, B, false, opts, out);
+    expect(fake.peek(B, "'Settings'!A2:B2")[0]).toEqual(['mode', 'NORMAL']);
+    expect(fake.peekSheet(B, 'Today')?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(
+      2,
+    );
+  });
+
+  it('--dry-run writes nothing', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.calls = [];
+    await setSheetMode(
+      fake,
+      B,
+      true,
+      { dryRun: true, ownerEmail: 'o@x.com', serviceEmail: 's@x.com', actor: 't' },
+      out,
+    );
+    expect(fake.calls.filter((c) => c.type === 'write')).toHaveLength(0);
+  });
+});
+
+describe('create-admin', () => {
+  it('writes only the argon2id hash, refuses duplicates and short passwords', async () => {
+    const { fake, out } = await fresh();
+    await setupUsers(fake, U, OPTS, out);
+    await createAdmin(fake, U, 'Owner', 'a-long-password-1', { dryRun: false });
+    const rows = fake.peek(U, "'Users'!A1:J5");
+    expect(rows[1]?.[1]).toBe('owner');
+    expect(JSON.stringify(rows)).not.toContain('a-long-password-1');
+    expect(await verifyPassword(String(rows[1]?.[3]), 'a-long-password-1')).toBe(true);
+    await expect(
+      createAdmin(fake, U, 'owner', 'a-long-password-1', { dryRun: false }),
+    ).rejects.toThrow(/exists/);
+    await expect(createAdmin(fake, U, 'other', 'short', { dryRun: false })).rejects.toThrow(/10/);
+  });
+});

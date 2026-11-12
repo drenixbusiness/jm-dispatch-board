@@ -18,7 +18,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/server --noEmit",
+    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/server --noEmit && tsc -p tools --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
@@ -27,6 +27,7 @@
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run audit",
     "verify:all": "npm run verify && npm run build && npm run test:e2e && npm run test:load",
     "setup-sheets": "tsx tools/setup-sheets/index.ts",
+    "backup": "tsx tools/backup/index.ts",
     "migrate": "tsx tools/migrate/index.ts",
     "sheet-mode": "tsx tools/sheet-mode/index.ts",
     "create-admin": "tsx tools/create-admin/index.ts"

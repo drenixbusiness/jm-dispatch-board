@@ -55,3 +55,12 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - Gross tab is re-rendered from Gross_Daily at most once a minute when something changed. Statistics: see `packages/shared/src/domain/gross.ts` (active truck-day = amount > 0 or ENROUTE/LOAD_ISSUE/STUCK).
 - The Logs uploader keeps 5 budget slots free for the writer, buffers up to 5000 rows in SQLite when Google is down.
 - `JM_FAKE_SHEETS=1` (development/e2e only, refused in production) starts the server with a seeded in-memory fake and test-only `/__test/*` routes. Test users are in `apps/server/src/dev/fake-users.ts`.
+
+## Tools (M4)
+
+- `setup-sheets` writes the Today header row only; the full Today layout (top block, counters, groups, UPCOMING) is written by the server's `rebuildToday()` once Trucks exist.
+- Re-running `setup-sheets` re-applies formatting, conditional formatting (17 rules) and protections; our protections are recognized by the `jm-board:` description prefix, others are left alone.
+- `migrate` fills only empty Trucks/Drivers tabs and refuses to run twice. Old statuses, loads and gross are not migrated (brief 9); the report prints the old status counters so they can be checked against 6 Nov. Trucks it cannot map to a dispatcher get no dispatcher (UPCOMING section) and are listed.
+- The migrate parser was written without the real export: it expects a `Today` title line, a header row containing Driver/Unit/Status and `|`- or tab-separated cells. **Check `npm run migrate -- --dry-run` output against the real file before writing.** A test runs automatically against `docs/original-sheet.txt` once that file exists.
+- `create-admin` sets `must_change_password=false` (the owner typed the password).
+- `backup` (SQLite online backup via better-sqlite3) is used by `deploy/backup.sh`, so the `sqlite3` CLI is not needed on the server.
