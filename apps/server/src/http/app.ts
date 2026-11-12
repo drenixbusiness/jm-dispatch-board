@@ -210,7 +210,7 @@ export async function buildApp(
   if (ctx.cfg.webRoot && existsSync(ctx.cfg.webRoot)) {
     await app.register(fstatic, {
       root: ctx.cfg.webRoot,
-      wildcard: false,
+      wildcard: false, // files are registered at startup; restart after a new build (release.sh does)
       index: false,
       setHeaders: (res, path) => {
         if (path.includes('assets'))

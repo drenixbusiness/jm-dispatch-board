@@ -1,0 +1,132 @@
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  canEditTruckRow,
+  COUNTER_FILTERS,
+  COUNTER_LABELS,
+  computeCounters,
+  formatDayUS,
+  type Counters,
+  type TruckRow,
+} from '@jm/shared';
+import { BoardGrid } from '../components/BoardGrid';
+import { TopBar } from '../components/Shell';
+import { ErrorState, Loading } from '../components/States';
+import { useMe } from '../lib/auth';
+import { useLive } from '../lib/live';
+
+const ORDER: (keyof Counters)[] = [
+  'ready',
+  'reserved',
+  'dispatched',
+  'enroute',
+  'shop',
+  'reupdate',
+  'home',
+  'active',
+  'total',
+];
+
+function matches(r: TruckRow, q: string): boolean {
+  const s = q.toLowerCase();
+  return [
+    r.truck_id,
+    r.driver,
+    r.unit,
+    r.eq,
+    r.phone,
+    r.status,
+    r.load,
+    r.eta_raw,
+    r.origin,
+    r.destination,
+    r.notes,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .includes(s);
+}
+
+export function BoardPage() {
+  const me = useMe();
+  const live = useLive();
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const f = params.get('f') as keyof Counters | null;
+  const group = params.get('group');
+
+  const all = useMemo(() => live.board?.trucks ?? [], [live.board]);
+  const counters = useMemo(() => computeCounters(all), [all]);
+  const rows = useMemo(
+    () =>
+      all.filter(
+        (r) => (!q || matches(r, q)) && (!f || !COUNTER_FILTERS[f] || COUNTER_FILTERS[f](r.status)),
+      ),
+    [all, q, f],
+  );
+
+  if (live.isLoading) return <Loading label="Loading board…" />;
+  if (live.error || !live.board) return <ErrorState error={live.error} onRetry={live.refetch} />;
+
+  const editingAllowed = live.mode !== 'SHEET' && live.online;
+  const canEdit = (r: TruckRow) => editingAllowed && canEditTruckRow(me.user, r);
+
+  return (
+    <>
+      <TopBar title="Board">
+        <span className="text-muted">{formatDayUS(live.board.day)}</span>
+      </TopBar>
+      <div className="mx-3 mt-3 flex flex-wrap gap-1.5" role="toolbar" aria-label="Counters">
+        {ORDER.map((k) => {
+          const active = f === k;
+          return (
+            <button
+              key={k}
+              data-testid={`counter-${k}`}
+              aria-pressed={active}
+              onClick={() => {
+                const p = new URLSearchParams(params);
+                if (active) p.delete('f');
+                else p.set('f', k);
+                setParams(p, { replace: true });
+              }}
+              className={`focus-ring flex items-baseline gap-2 rounded-[10px] border px-3 py-1.5 ${
+                active
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line bg-surface hover:bg-surface-2'
+              }`}
+            >
+              <span className="text-[11px] uppercase tracking-wider text-muted">
+                {COUNTER_LABELS[k]}
+              </span>
+              <span className="mono text-[15px] font-semibold">{counters[k]}</span>
+            </button>
+          );
+        })}
+        {(q || f) && (
+          <button
+            className="btn btn-sm ml-1 self-center"
+            onClick={() => setParams(new URLSearchParams(), { replace: true })}
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+      <div className="m-3 flex min-h-0 flex-1 flex-col">
+        <BoardGrid
+          rows={rows}
+          groups={live.board.groups}
+          planReachValue={live.board.plan_reach}
+          canEditRow={canEdit}
+          allowUpcoming={me.user.role !== 'dispatch'}
+          cells={live.cells}
+          flashes={live.flashes}
+          remote={live.remote}
+          onEdit={(t, field, v) => void live.editCell(t, field, v)}
+          focusGroup={group}
+          testId="board-grid"
+        />
+      </div>
+    </>
+  );
+}

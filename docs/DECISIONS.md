@@ -64,3 +64,15 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - The migrate parser was written without the real export: it expects a `Today` title line, a header row containing Driver/Unit/Status and `|`- or tab-separated cells. **Check `npm run migrate -- --dry-run` output against the real file before writing.** A test runs automatically against `docs/original-sheet.txt` once that file exists.
 - `create-admin` sets `must_change_password=false` (the owner typed the password).
 - `backup` (SQLite online backup via better-sqlite3) is used by `deploy/backup.sh`, so the `sqlite3` CLI is not needed on the server.
+
+## Frontend (M5)
+
+- **Design files were not available.** The Glass look (frosted sidebar and top panel with `backdrop-filter`, near-opaque table, Geist / Geist Mono / PT Serif Caption, light + dark) is an interpretation; tokens live in `apps/web/src/styles.css` (`:root` and `[data-theme='dark']`) and must be replaced by the exact values from `design/*.dc.html`, `jm-data.js` and `status-colors.json`.
+- Theme preference (system / light / dark) is the only thing stored in `localStorage` (not data, not a token).
+- One SSE stream per tab for the whole app. After a reconnect the client sends `?lastEventId=` (a new EventSource cannot set the header); the server accepts both.
+- Edits to the same truck are queued one at a time, each with the latest confirmed `version`, so two quick edits by the same person never conflict with each other. Unconfirmed values stay visible on top of server updates.
+- A dispatch user's status menu has 16 entries (no UPCOMING, see M1); everyone else sees all 17.
+- Static files are registered at server start (`@fastify/static`, `wildcard: false`): restart the server after a new web build (release.sh does).
+- React is pinned to 18.3.1 with npm `overrides` (some packages pulled React 19 as a peer and produced two copies).
+- Gross day-status uses a native `<select>` (simplest accessible control).
+- The JS bundle is ~590 KB (190 KB gzip), mostly React + zod; acceptable for an internal desktop app on the same origin.

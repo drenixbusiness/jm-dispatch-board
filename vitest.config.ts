@@ -11,6 +11,13 @@ export default defineConfig({
           testTimeout: 20000,
         },
       },
+      {
+        test: {
+          name: 'web',
+          environment: 'jsdom',
+          include: ['apps/web/src/**/*.test.tsx'],
+        },
+      },
     ],
   },
 });

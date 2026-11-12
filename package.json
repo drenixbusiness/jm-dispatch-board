@@ -13,12 +13,13 @@
   "scripts": {
     "dev:server": "npm run dev -w @jm/server",
     "dev:web": "npm run dev -w @jm/web",
+    "dev:fake": "node tools/dev/fake-server.mjs",
     "build": "npm run build -w @jm/web && npm run build -w @jm/server",
     "start": "node --max-old-space-size=256 apps/server/dist/main.js",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/server --noEmit && tsc -p tools --noEmit",
+    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/server --noEmit && tsc -p tools --noEmit && tsc -p apps/web --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
@@ -48,5 +49,11 @@
     "esbuild@0.28.2": true,
     "argon2@0.45.2": true,
     "better-sqlite3@12.11.1": true
+  },
+  "overrides": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0"
   }
 }
