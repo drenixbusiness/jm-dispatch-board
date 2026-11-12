@@ -294,7 +294,10 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                   }}
                   data-testid="hero"
                 >
-                  <div className="absolute -right-[60px] -top-20 size-[280px] rounded-full bg-white/10" />
+                  <div
+                    className="absolute -right-[60px] -top-20 size-[280px] rounded-full"
+                    style={{ background: 'var(--hero-circle)' }}
+                  />
                   <div className="relative flex min-w-0 flex-[1_1_280px] flex-col gap-3.5">
                     <span className="flex h-[26px] items-center gap-[7px] self-start rounded-[13px] border border-white/30 bg-white/20 px-[11px] text-[12px] font-medium">
                       <span className="size-1.5 rounded-full bg-white" />
@@ -404,7 +407,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                           {a > 0 && (
                             <span
                               className="absolute -right-[3px] -top-[3px] size-2.5 rounded-full border-2 bg-[#ffd166]"
-                              style={{ borderColor: 'var(--accent)' }}
+                              style={{ borderColor: 'var(--bubble-alert-border)' }}
                             />
                           )}
                         </button>
@@ -444,8 +447,10 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                           <span
                             className="size-1.5 flex-none rounded-full"
                             style={{
-                              background: STATUS_COLORS[t.status]?.[resolved].dot,
-                              boxShadow: '0 0 0 1px var(--line-strong)',
+                              // Design: READY = ink dot, HOLD FOR LOAD = white dot, both ringed.
+                              background:
+                                t.status === 'READY' ? 'var(--text)' : 'rgba(255,255,255,0.9)',
+                              boxShadow: '0 0 0 1px var(--wait-dot-ring)',
                             }}
                           />
                           <span className="truncate text-[12.5px] font-semibold">

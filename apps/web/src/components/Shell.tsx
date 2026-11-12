@@ -214,7 +214,7 @@ function Sidebar() {
                   <span className="ml-auto flex items-center gap-1.5">
                     {a > 0 && (
                       <span
-                        className="grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-accent px-[5px] text-[10.5px] font-semibold text-[var(--primary-fg)]"
+                        className="grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-[var(--badge-bg)] px-[5px] text-[10.5px] font-semibold text-[var(--badge-fg)]"
                         title={`${a} need attention`}
                       >
                         {a}
