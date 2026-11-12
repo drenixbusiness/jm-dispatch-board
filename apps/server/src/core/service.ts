@@ -1,0 +1,251 @@
+/**
+ * Write path (brief 5.1): permission + validation + version check, then ONE SQLite
+ * transaction (outbox events + row state + idempotency record), then memory, then SSE.
+ */
+import {
+  checkTruckEdit,
+  ERRORS,
+  uiText,
+  validateGross,
+  validateTruckChanges,
+  can,
+  type ErrorCode,
+  type GrossDaily,
+  type GrossPutInput,
+  type TruckPatchInput,
+  type TruckRow,
+  type UserRecord,
+  WORKING_FIELDS,
+} from '@jm/shared';
+import type { DB } from '../db.js';
+import type { EventBus } from './bus.js';
+import type { BoardState } from './state.js';
+import { enqueue } from '../sync/outbox.js';
+import { canonicalOf, cellValueOf, makeEvent, saveRow } from '../sync/engine.js';
+import type { TodayCol } from '../sheets/layout.js';
+
+export class AppError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly extra: { max?: number; field?: string; current?: unknown } = {},
+  ) {
+    super(uiText(code, { max: extra.max }));
+  }
+  get http(): number {
+    return ERRORS[this.code].http ?? 500;
+  }
+}
+
+export interface PatchResult {
+  status: number;
+  body: { row: TruckRow; warnings: { code: ErrorCode; message: string }[] };
+}
+
+type Actor = Pick<UserRecord, 'user_id' | 'username' | 'role' | 'dispatcher_id'>;
+
+export class BoardService {
+  constructor(
+    private readonly db: DB,
+    private readonly state: BoardState,
+    private readonly bus: EventBus,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  private cachedResponse(requestId: string): { status: number; body: unknown } | null {
+    const r = this.db
+      .prepare('SELECT status_code, body_json FROM requests WHERE request_id = ?')
+      .get(requestId) as { status_code: number; body_json: string } | undefined;
+    return r ? { status: r.status_code, body: JSON.parse(r.body_json) } : null;
+  }
+
+  /** PATCH /trucks/:id/state */
+  patchTruck(
+    actor: Actor,
+    truckId: string,
+    input: TruckPatchInput,
+    requestId = input.request_id,
+  ): PatchResult {
+    // Idempotency: a repeated request_id returns the original result.
+    const cached = this.cachedResponse(input.request_id);
+    if (cached) return cached as PatchResult;
+
+    if (this.state.mode === 'SHEET') throw new AppError('MODE-001');
+    const row = this.state.rows.get(truckId);
+    if (!row) throw new AppError('VAL-004');
+
+    const fields = Object.keys(input.changes);
+    const v = validateTruckChanges(input.changes, {
+      isActiveStatus: this.state.isActiveStatus,
+      now: this.now(),
+    });
+    const perm = checkTruckEdit(actor, row, fields, v.ok ? v.value.status : undefined);
+    if (perm) throw new AppError(perm);
+    if (!v.ok) throw new AppError(v.code, { max: v.max, field: v.field });
+    if (input.expected_version !== row.version)
+      throw new AppError('VER-001', { current: { ...row } });
+
+    const next: TruckRow = { ...row, ...v.value };
+    const changed = (WORKING_FIELDS as readonly string[]).filter(
+      (f) => canonicalOf(row, f as TodayCol) !== canonicalOf(next, f as TodayCol),
+    ) as TodayCol[];
+    const at = this.now();
+    if (changed.length > 0) {
+      next.version = row.version + 1;
+      next.updated_by = actor.username;
+      next.updated_at_utc = at.toISOString();
+    }
+    const body = {
+      row: next,
+      warnings: v.warnings.map((code) => ({ code, message: ERRORS[code].ui })),
+    };
+
+    this.db.transaction(() => {
+      changed.forEach((f, i) => {
+        const cells: {
+          kind: 'today';
+          truck_id: string;
+          col: TodayCol;
+          value: ReturnType<typeof cellValueOf>;
+        }[] = [{ kind: 'today', truck_id: truckId, col: f, value: cellValueOf(next, f) }];
+        if (i === changed.length - 1) {
+          cells.push(
+            { kind: 'today', truck_id: truckId, col: 'version', value: next.version },
+            { kind: 'today', truck_id: truckId, col: 'updated_by', value: next.updated_by },
+            { kind: 'today', truck_id: truckId, col: 'updated_at_utc', value: next.updated_at_utc },
+          );
+        }
+        enqueue(this.db, {
+          event: makeEvent({
+            at,
+            request_id: requestId,
+            changed_by: actor.username,
+            entity_type: 'truck',
+            entity_id: truckId,
+            field_name: f,
+            old_value: canonicalOf(row, f),
+            new_value: canonicalOf(next, f),
+            source: 'BOARD',
+            version: next.version,
+          }),
+          cells,
+        });
+      });
+      if (changed.length > 0) saveRow(this.db, next);
+      this.db
+        .prepare(
+          'INSERT INTO requests(request_id, user_id, status_code, body_json, created_at) VALUES(?,?,?,?,?)',
+        )
+        .run(input.request_id, actor.user_id, 200, JSON.stringify(body), at.toISOString());
+    })();
+
+    // Only after the commit: memory, then everyone else.
+    if (changed.length > 0) {
+      this.state.rows.set(truckId, next);
+      this.bus.publish('truck.updated', { row: next, by: actor.username, fields: changed });
+    }
+    return { status: 200, body };
+  }
+
+  /** PUT /gross/:day/:truckId. Last write wins; every change is an Events row. */
+  putGross(
+    actor: Actor,
+    day: string,
+    truckId: string,
+    input: GrossPutInput,
+  ): { status: number; body: GrossDaily } {
+    const cached = this.cachedResponse(input.request_id);
+    if (cached) return cached as { status: number; body: GrossDaily };
+    if (!can(actor.role, 'gross.edit')) throw new AppError('PERM-003');
+    if (this.state.mode === 'SHEET') throw new AppError('MODE-001');
+    if (
+      !this.state.ref.trucks.some((t) => t.truck_id === truckId) &&
+      !this.state.rows.has(truckId)
+    ) {
+      throw new AppError('VAL-004');
+    }
+    const v = validateGross(input);
+    if (!v.ok) throw new AppError(v.code, { max: v.max, field: v.field });
+
+    const prev = this.getGross(day, truckId);
+    const at = this.now();
+    const next: GrossDaily = {
+      work_day: day,
+      truck_id: truckId,
+      amount: v.value.amount !== undefined ? v.value.amount : (prev?.amount ?? null),
+      miles: v.value.miles !== undefined ? v.value.miles : (prev?.miles ?? null),
+      day_status: (v.value.day_status !== undefined
+        ? v.value.day_status
+        : (prev?.day_status ?? null)) as GrossDaily['day_status'],
+      load_ref: v.value.load_ref !== undefined ? v.value.load_ref : (prev?.load_ref ?? ''),
+      updated_by: actor.username,
+      updated_at: at.toISOString(),
+    };
+    const fields = (['amount', 'miles', 'day_status', 'load_ref'] as const).filter(
+      (f) => String(prev?.[f] ?? '') !== String(next[f] ?? ''),
+    );
+    const rowVals = [
+      next.work_day,
+      next.truck_id,
+      next.amount,
+      next.miles,
+      next.day_status ?? '',
+      next.load_ref,
+      next.updated_by,
+      next.updated_at,
+    ];
+    this.db.transaction(() => {
+      if (fields.length > 0) {
+        this.db
+          .prepare(
+            `INSERT INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at)
+             VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at)
+             ON CONFLICT(work_day, truck_id) DO UPDATE SET amount=excluded.amount, miles=excluded.miles,
+             day_status=excluded.day_status, load_ref=excluded.load_ref, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+          )
+          .run(next);
+        fields.forEach((f, i) =>
+          enqueue(this.db, {
+            event: makeEvent({
+              at,
+              request_id: input.request_id,
+              changed_by: actor.username,
+              entity_type: 'gross',
+              entity_id: `${day}|${truckId}`,
+              field_name: f,
+              old_value: String(prev?.[f] ?? ''),
+              new_value: String(next[f] ?? ''),
+              source: 'BOARD',
+              version: 0,
+            }),
+            cells:
+              i === fields.length - 1
+                ? [{ kind: 'gross', work_day: day, truck_id: truckId, row: rowVals }]
+                : [],
+          }),
+        );
+      }
+      this.db
+        .prepare(
+          'INSERT INTO requests(request_id, user_id, status_code, body_json, created_at) VALUES(?,?,?,?,?)',
+        )
+        .run(input.request_id, actor.user_id, 200, JSON.stringify(next), at.toISOString());
+    })();
+    if (fields.length > 0) this.bus.publish('gross.updated', { row: next, by: actor.username });
+    return { status: 200, body: next };
+  }
+
+  getGross(day: string, truckId: string): GrossDaily | null {
+    const r = this.db
+      .prepare('SELECT * FROM gross_daily WHERE work_day = ? AND truck_id = ?')
+      .get(day, truckId) as GrossDaily | undefined;
+    return r ?? null;
+  }
+
+  grossRange(fromDay: string, toDay: string): GrossDaily[] {
+    return this.db
+      .prepare(
+        'SELECT * FROM gross_daily WHERE work_day >= ? AND work_day <= ? ORDER BY work_day, truck_id',
+      )
+      .all(fromDay, toDay) as GrossDaily[];
+  }
+}

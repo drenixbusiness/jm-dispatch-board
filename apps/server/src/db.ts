@@ -1,0 +1,144 @@
+/**
+ * Local SQLite (better-sqlite3): outbox, synced_state, last-known state, sessions, alerts.
+ * WAL mode, synchronous=FULL for the outbox guarantee ("durable first").
+ * If the file is lost, the Google Sheet is the full truth and the state is rebuilt from it.
+ */
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export type DB = Database.Database;
+
+const MIGRATIONS: string[] = [
+  // v1
+  `
+  CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  CREATE TABLE trucks_state (
+    truck_id TEXT PRIMARY KEY,
+    row_json TEXT NOT NULL,
+    version INTEGER NOT NULL
+  );
+
+  CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL UNIQUE,
+    request_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    field_name TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    written_at TEXT,
+    last_error TEXT
+  );
+  CREATE INDEX outbox_status ON outbox(status, id);
+  CREATE INDEX outbox_entity ON outbox(entity_id, field_name, status);
+
+  CREATE TABLE synced_state (
+    entity_id TEXT NOT NULL,
+    field_name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (entity_id, field_name)
+  );
+
+  CREATE TABLE requests (
+    request_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    body_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    csrf TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX sessions_user ON sessions(user_id);
+
+  CREATE TABLE logins (user_id TEXT PRIMARY KEY, last_login_at TEXT NOT NULL);
+
+  CREATE TABLE alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    level TEXT NOT NULL,
+    message TEXT NOT NULL,
+    detail TEXT,
+    dedupe_key TEXT,
+    created_at TEXT NOT NULL,
+    acked_at TEXT,
+    acked_by TEXT
+  );
+  CREATE INDEX alerts_open ON alerts(acked_at, id);
+
+  CREATE TABLE gross_daily (
+    work_day TEXT NOT NULL,
+    truck_id TEXT NOT NULL,
+    amount REAL,
+    miles INTEGER,
+    day_status TEXT,
+    load_ref TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (work_day, truck_id)
+  );
+
+  CREATE TABLE snapshots (
+    snap_day TEXT PRIMARY KEY,
+    taken_at TEXT NOT NULL,
+    taken_late INTEGER NOT NULL,
+    rows_json TEXT NOT NULL,
+    groups_json TEXT NOT NULL
+  );
+
+  CREATE TABLE log_buffer (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tab TEXT NOT NULL,
+    row_json TEXT NOT NULL
+  );
+  `,
+];
+
+export function openDb(file: string): DB {
+  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = FULL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  migrate(db);
+  return db;
+}
+
+function migrate(db: DB): void {
+  const current = db.pragma('user_version', { simple: true }) as number;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    db.transaction(() => {
+      db.exec(MIGRATIONS[v] as string);
+      db.pragma(`user_version = ${v + 1}`);
+    })();
+  }
+}
+
+export function getMeta(db: DB, key: string): string | null {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as
+    { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setMeta(db: DB, key: string, value: string): void {
+  db.prepare(
+    'INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
+}
+
+/** Online backup to a file (used by deploy/backup.sh through the CLI and by tests). */
+export async function backupTo(db: DB, file: string): Promise<void> {
+  await db.backup(file);
+}

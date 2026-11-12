@@ -28,3 +28,17 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - **DST**: a wall time in the spring-forward gap moves forward one hour; in the fall-back overlap the first (CDT) instant is used.
 - **UPCOMING and dispatch users**: dispatch users cannot edit a row whose status is UPCOMING or that has no dispatcher (PERM-002), and cannot set a status to UPCOMING (PERM-001), because that would move the truck out of their group. Update/afterhours/admin/ceo can.
 - The state route (`PATCH /trucks/:id/state`) accepts only working fields; identity fields (driver, unit, eq, phone) go through the admin reference routes.
+
+## Sync (M2)
+
+- One flush = one `spreadsheets.batchUpdate` (atomic in Google): `updateCells` for Today (one per coalesced cell, `stringValue`/`numberValue`, never formulas), Gross_Daily row updates/appends, and one `appendCells` on Events. Because it is atomic, after a timeout finding any of the batch's `event_id`s in the Events tail means the whole batch was applied.
+- Each changed field is one outbox row and one Events row; the last event of a request also carries the version/updated_by/updated_at cells (P/Q/R).
+- `synced_state` holds the canonical value of each working cell as last written or accepted. It is updated only after a successful write, so a pending board change is never mistaken for a manual edit.
+- DEGRADED is entered after 3 consecutive non-quota failures (5xx, network, timeout, 401/403/404) of reads or writes. 429 alone only backs off (SYNC-003).
+- Reads, flushes and rebuilds share one lock; they never interleave.
+- Plan Reach (L) is a formula written by the board at rebuild (`K - Settings.plan_reach`), so it stays correct when people edit Total by hand in SHEET mode.
+- A new truck with a dispatcher starts as `RE-UPDATE`; one without a dispatcher starts as `UPCOMING`. (Trucks has no status column; `migrate` does not carry old statuses.)
+- Identity fields (driver, unit, eq, phone, dispatcher) always come from the Trucks/Drivers tabs, not from Today columns B-E.
+- Reference data and users are written to the Sheet synchronously by admin actions (rare); only truck state and Gross go through the outbox.
+- Manual edits in Gross_Daily are not ingested (Gross is not editable by hand).
+- A typed formula/hyperlink in a Today text cell is accepted as plain text and rewritten as text (`stringValue`). Rich-text links without a formula are not detected (values API does not expose them).
