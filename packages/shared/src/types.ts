@@ -1,0 +1,184 @@
+import type { DayStatus, EventSource, Mode, Role, ShiftTeam } from './enums.js';
+import type { StatusGroup } from './statuses.js';
+
+/** One row of Today, as the board sees it. */
+export interface TruckRow {
+  truck_id: string;
+  driver: string;
+  unit: string;
+  eq: string;
+  /** Digits only. */
+  phone: string;
+  status: string;
+  load: string;
+  eta_raw: string;
+  eta_utc: string | null;
+  eta_stop: string | null;
+  origin: string;
+  destination: string;
+  total: number | null;
+  notes: string;
+  dispatcher_id: string | null;
+  sort_order: number;
+  version: number;
+  updated_by: string;
+  updated_at_utc: string;
+}
+
+export interface Truck {
+  truck_id: string;
+  unit: string;
+  eq: string;
+  dispatcher_id: string | null;
+  sort_order: number;
+  active: boolean;
+}
+
+export interface Driver {
+  driver_id: string;
+  name: string;
+  phone: string;
+  truck_id: string | null;
+  active: boolean;
+}
+
+export interface Dispatcher {
+  dispatcher_id: string;
+  name: string;
+  label: string;
+  sort_order: number;
+  shift_id: string | null;
+}
+
+export interface Shift {
+  shift_id: string;
+  name: string;
+  team: ShiftTeam;
+  members: string;
+  start_local: string;
+  end_local: string;
+  days: string;
+}
+
+export interface StatusRow {
+  code: string;
+  hotkey: string;
+  color_name: string;
+  group: StatusGroup;
+  sort_order: number;
+  active: boolean;
+}
+
+export interface SettingRow {
+  setting_key: string;
+  setting_value: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface UserRecord {
+  user_id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  role: Role;
+  dispatcher_id: string | null;
+  active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PublicUser = Omit<UserRecord, 'password_hash'> & { last_login_at?: string | null };
+
+export interface EventRow {
+  event_id: string;
+  request_id: string;
+  at_utc: string;
+  at_central: string;
+  changed_by: string;
+  entity_type: 'truck' | 'gross' | 'ref' | 'setting' | 'user' | 'mode';
+  entity_id: string;
+  field_name: string;
+  old_value: string;
+  new_value: string;
+  source: EventSource;
+  version: number;
+}
+
+export interface GrossDaily {
+  work_day: string;
+  truck_id: string;
+  amount: number | null;
+  miles: number | null;
+  day_status: DayStatus | null;
+  load_ref: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface Counters {
+  ready: number;
+  reserved: number;
+  dispatched: number;
+  enroute: number;
+  shop: number;
+  reupdate: number;
+  home: number;
+  active: number;
+  total: number;
+}
+
+export interface GroupHeader {
+  dispatcher_id: string;
+  name: string;
+  label: string;
+  sort_order: number;
+  main_disp: string;
+  main_upd: string;
+  afterhours: string;
+}
+
+export type SyncState = 'synced' | 'syncing' | 'delayed' | 'offline';
+
+export interface SyncStatus {
+  state: SyncState;
+  pending: number;
+  last_read_at: string | null;
+  last_write_at: string | null;
+}
+
+export interface BoardResponse {
+  day: string;
+  mode: Mode;
+  trucks: TruckRow[];
+  groups: GroupHeader[];
+  counters: Counters;
+  plan_reach: number;
+  sync: SyncStatus;
+  /** The last SSE event id; the client sends it back as Last-Event-ID. */
+  stream_id: number;
+}
+
+export interface MeResponse {
+  user: PublicUser;
+  csrf: string;
+  mode: Mode;
+}
+
+export interface AlertItem {
+  id: number;
+  code: string;
+  level: 'critical' | 'normal';
+  message: string;
+  detail: string | null;
+  created_at: string;
+  acked_at: string | null;
+}
+
+export interface SnapshotDay {
+  day: string;
+  taken_late: boolean;
+  trucks: TruckRow[];
+  groups: GroupHeader[];
+}

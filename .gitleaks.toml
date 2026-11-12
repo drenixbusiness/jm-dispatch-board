@@ -1,0 +1,14 @@
+# gitleaks config: default rules plus Google service-account keys.
+title = "jm-board gitleaks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "gcp-service-account-private-key"
+description = "Google service account private key"
+regex = '''"private_key"\s*:\s*"-----BEGIN PRIVATE KEY-----'''
+tags = ["key", "gcp"]
+
+[allowlist]
+paths = ['''package-lock\.json''', '''\.env\.example''']
