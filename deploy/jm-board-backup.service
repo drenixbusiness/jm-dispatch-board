@@ -1,0 +1,9 @@
+# /etc/systemd/system/jm-board-backup.service
+[Unit]
+Description=JM Board daily SQLite backup
+
+[Service]
+Type=oneshot
+User=jm-board
+Group=jm-board
+ExecStart=/opt/jm-board/current/deploy/backup.sh

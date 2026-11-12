@@ -1,0 +1,53 @@
+# /etc/systemd/system/jm-board.service
+[Unit]
+Description=JM Board (dispatch board, Google Sheets sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jm-board
+Group=jm-board
+WorkingDirectory=/opt/jm-board/current
+EnvironmentFile=/etc/jm-board/env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --max-old-space-size=256 /opt/jm-board/current/apps/server/dist/main.js
+# Graceful shutdown: the server flushes the outbox for up to 10 s.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=always
+RestartSec=3
+StartLimitIntervalSec=0
+
+# Resources (1 GB server)
+MemoryMax=450M
+TasksMax=128
+LimitNOFILE=4096
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadWritePaths=/var/lib/jm-board
+ReadOnlyPaths=/etc/jm-board /opt/jm-board
+# Note: MemoryDenyWriteExecute is NOT set (it breaks the V8 JIT).
+
+[Install]
+WantedBy=multi-user.target

@@ -143,6 +143,8 @@ export function BoardGrid(p: GridProps) {
   const tableRef = useRef<HTMLDivElement>(null);
   /** Set when Enter/Esc/Tab already finished the edit, so the blur that follows does not commit twice. */
   const editDone = useRef(false);
+  /** True between starting an edit and the input getting focus. */
+  const editOpening = useRef(false);
 
   const columns = useMemo<ColumnDef<TruckRow, unknown>[]>(
     () =>
@@ -200,7 +202,10 @@ export function BoardGrid(p: GridProps) {
       const r = Math.max(0, Math.min(flat.length - 1, row));
       const c = Math.max(0, Math.min(COLS.length - 1, col));
       setFocus({ row: r, col: c });
-      requestAnimationFrame(() => document.getElementById(cellId(r, c))?.focus());
+      // Focus now if the cell exists (so the next key lands there), else after the re-render.
+      const el = document.getElementById(cellId(r, c));
+      if (el) el.focus();
+      else requestAnimationFrame(() => document.getElementById(cellId(r, c))?.focus());
     },
     [flat.length],
   );
@@ -229,10 +234,20 @@ export function BoardGrid(p: GridProps) {
       return;
     }
     editDone.current = false;
+    editOpening.current = true;
     setEditing({ row: rowIdx, col: colIdx, value: initial ?? rawValue(r, c.key) });
   };
 
   const onCellKey = (e: KeyboardEvent<HTMLDivElement>, rowIdx: number, colIdx: number) => {
+    // Keys typed fast, before the new input has focus, belong to the edit that just started.
+    if (editOpening.current) {
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const ch = e.key;
+        setEditing((p) => (p ? { ...p, value: p.value + ch } : p));
+      }
+      return;
+    }
     if (editing || menuFor !== null) return;
     switch (e.key) {
       case 'ArrowDown':
@@ -408,6 +423,9 @@ export function BoardGrid(p: GridProps) {
                             const content = isEditing ? (
                               <input
                                 autoFocus
+                                onFocus={() => {
+                                  editOpening.current = false;
+                                }}
                                 aria-label={c.label}
                                 value={editing.value}
                                 maxLength={c.key === 'notes' ? 200 : c.key === 'load' ? 60 : 80}

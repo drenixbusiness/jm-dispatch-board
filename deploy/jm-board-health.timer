@@ -1,0 +1,11 @@
+# /etc/systemd/system/jm-board-health.timer
+[Unit]
+Description=JM Board health check every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+# /etc/systemd/system/jm-board-backup.timer
+[Unit]
+Description=JM Board daily backup (03:30 server time)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,30 @@
+# /etc/caddy/Caddyfile — serves only the board. TLS certificates are automatic (Let's Encrypt).
+dispatch.joshua-llc.com {
+	# Compress everything except the SSE stream (compression would buffer events).
+	@compress not path /api/stream
+	encode @compress zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		# SSE: send events immediately.
+		flush_interval -1
+		transport http {
+			read_timeout 0
+		}
+	}
+
+	log {
+		output file /var/log/caddy/jm-board.log {
+			roll_size 20MiB
+			roll_keep 7
+		}
+	}
+}

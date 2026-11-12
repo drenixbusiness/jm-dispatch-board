@@ -1,0 +1,9 @@
+# /etc/systemd/system/jm-board-health.service
+# Watchdog: restarts jm-board when /health stops answering (run by jm-board-health.timer).
+[Unit]
+Description=JM Board health check
+After=jm-board.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/jm-board/current/deploy/healthcheck.sh

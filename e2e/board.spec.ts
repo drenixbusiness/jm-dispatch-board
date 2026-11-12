@@ -86,7 +86,10 @@ test('conflict between two browsers: VER-001 toast, latest data loaded', async (
   await cell(b, 'T003', 'notes').dblclick();
   await b.keyboard.type('from B');
   await b.keyboard.press('Enter');
-  await expect(b.getByText('Someone just changed this truck. Latest data loaded.')).toBeVisible();
+  // .first(): Radix Toast also renders a hidden screen-reader copy of the text for a moment.
+  await expect(
+    b.getByText('Someone just changed this truck. Latest data loaded.').first(),
+  ).toBeVisible();
   await expect(cell(b, 'T003', 'notes')).toContainText('from A');
 });
 
@@ -170,7 +173,10 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.
   await page.context().clearCookies();
-  await cell(page, 'T009', 'notes').dblclick();
+  // Any request now fails with AUTH-003; a background request may show the page first.
+  await cell(page, 'T009', 'notes')
+    .dblclick({ timeout: 3000 })
+    .catch(() => undefined);
   await page.keyboard.type('x');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
