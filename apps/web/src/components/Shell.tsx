@@ -133,7 +133,7 @@ function Sidebar() {
         </span>
         <div className="flex flex-col leading-[1.2]">
           <span className="text-[13.5px] font-semibold">JM Board</span>
-          <span className="text-[11px] text-muted">Joshua Meuzelaar LLC</span>
+          <span className="text-[11px] text-muted">Express Trucking</span>
         </div>
       </div>
       <label className="relative block">
@@ -354,35 +354,25 @@ function CriticalBanner() {
 export function TopBar({
   title,
   subtitle,
+  meta,
   children,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
+  /** Chips under the subtitle (dispatch team: Update / Afterhours). */
+  meta?: ReactNode;
   children?: ReactNode;
 }) {
-  const alerts = useAlerts();
-  const n = alerts.data?.items.length ?? 0;
   return (
     <header className="flex flex-none flex-wrap items-start gap-4 px-6 pb-2 pt-[22px]">
       <div className="flex min-w-0 flex-col gap-1.5">
         <h1 className="m-0 text-[30px] font-semibold leading-[1.1] tracking-[-0.025em]">{title}</h1>
         {subtitle && <span className="text-[13px] text-muted">{subtitle}</span>}
+        {meta && <div className="mt-0.5 flex flex-wrap gap-1.5">{meta}</div>}
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {children}
         <SyncIndicator />
-        <NavLink
-          to="/alerts"
-          className="chip focus-ring relative !px-2.5"
-          aria-label={`Alerts (${n})`}
-        >
-          <Bell size={15} />
-          {n > 0 && (
-            <span className="absolute -right-1 -top-1 grid min-w-[18px] place-items-center rounded-full bg-[#e0463a] px-1 text-[10px] font-semibold text-white">
-              {n}
-            </span>
-          )}
-        </NavLink>
+        {children}
       </div>
     </header>
   );

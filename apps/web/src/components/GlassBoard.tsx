@@ -5,7 +5,7 @@
  * Off duty, attention first) and a floating truck panel with the status picker (press a letter),
  * the working fields and notes. Saving goes through the same optimistic write path as the grid.
  */
-import { ArrowUpRight, Loader2, Lock, Plus, X } from 'lucide-react';
+import { ArrowUpRight, Loader2, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -48,16 +48,6 @@ function matches(r: TruckRow, q: string): boolean {
     .join(' ')
     .toLowerCase()
     .includes(s);
-}
-
-function ago(iso: string): string {
-  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  if (!Number.isFinite(m)) return '';
-  return m >= 60 * 24
-    ? `${Math.floor(m / 1440)}d`
-    : m >= 60
-      ? `${Math.floor(m / 60)}h ${m % 60}m`
-      : `${m}m`;
 }
 
 function greeting(): string {
@@ -249,21 +239,26 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
 
   return (
     <>
-      <TopBar title={title} subtitle={subtitle}>
-        {g && (
-          <span className="flex flex-wrap gap-1.5">
-            <span className="chip !h-[26px] !px-[11px] !text-[12px]">
-              <span className="text-muted">Update</span>
-              <span className="font-semibold">{g.main_upd ? titleCase(g.main_upd) : '—'}</span>
-            </span>
-            <span className="chip !h-[26px] !px-[11px] !text-[12px]">
-              <span className="text-muted">Afterhours</span>
-              <span className="font-semibold">
-                {g.afterhours ? g.afterhours.split('/').join(', ') : '—'}
+      <TopBar
+        title={title}
+        subtitle={subtitle}
+        meta={
+          g ? (
+            <>
+              <span className="chip !h-[26px] !px-[11px] !text-[12px]">
+                <span className="text-muted">Update</span>
+                <span className="font-semibold">{g.main_upd ? titleCase(g.main_upd) : '—'}</span>
               </span>
-            </span>
-          </span>
-        )}
+              <span className="chip !h-[26px] !px-[11px] !text-[12px]">
+                <span className="text-muted">Afterhours</span>
+                <span className="font-semibold">
+                  {g.afterhours ? g.afterhours.split('/').join(', ') : '—'}
+                </span>
+              </span>
+            </>
+          ) : undefined
+        }
+      >
         {isAdmin(me.user.role) && (
           <button className="btn btn-primary" onClick={() => navigate('/fleet')}>
             <Plus size={14} strokeWidth={2.4} /> Add truck
@@ -458,7 +453,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                           </span>
                         </span>
                         <span className="mono text-[11.5px] font-medium text-accent">
-                          {ago(t.updated_at_utc)}
+                          {STATUS_COLORS[t.status]?.label}
                         </span>
                         <span className="col-span-2 truncate pl-[13px] text-[11px] text-muted">
                           {[t.origin, t.eq, t.notes].filter(Boolean).join('  ·  ') ||
@@ -675,38 +670,37 @@ function FieldState({ truck, field }: { truck: string; field: string }) {
   return null;
 }
 
-function PanelInput({
+/**
+ * Text that looks exactly like the design's static value, but can be edited in place when the
+ * user may change that field (click, type, Enter or click away saves; Esc cancels).
+ */
+function InlineEdit({
   t,
   field,
   label,
   value,
-  mono,
+  placeholder,
+  className,
   disabled,
 }: {
   t: TruckRow;
   field: WorkingField;
   label: string;
   value: string;
-  mono?: boolean;
+  placeholder?: string;
+  className: string;
   disabled: boolean;
 }) {
   const live = useLive();
   const [v, setV] = useState<string | null>(null);
-  const shown = v ?? value;
+  if (disabled) return <span className={className}>{value || placeholder || '—'}</span>;
   return (
-    <label className="flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5">
-      <span className="flex items-center gap-1.5 text-[11px] text-muted">
-        {label}
-        {disabled && <Lock size={10} aria-label="read-only" />}
-        <span className="ml-auto">
-          <FieldState truck={t.truck_id} field={field} />
-        </span>
-      </span>
+    <span className="flex min-w-0 items-center gap-1.5">
       <input
         aria-label={`${label} ${t.truck_id}`}
-        className={`w-full border-0 bg-transparent p-0 text-[12.5px] text-text outline-none ${mono ? 'mono' : 'font-semibold'}`}
-        value={shown}
-        disabled={disabled}
+        className={`w-full min-w-0 rounded-[6px] border-0 bg-transparent p-0 outline-none focus:bg-[var(--chip)] focus:shadow-[0_0_0_2px_var(--accent-ring)] ${className}`}
+        value={v ?? value}
+        placeholder={placeholder}
         onChange={(e) => setV(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
@@ -720,7 +714,8 @@ function PanelInput({
           setV(null);
         }}
       />
-    </label>
+      <FieldState truck={t.truck_id} field={field} />
+    </span>
   );
 }
 
@@ -741,6 +736,7 @@ function TruckPanel({
   const [draft, setDraft] = useState<string | null>(null);
   useEffect(() => setDraft(null), [t.truck_id]);
   const statusOk = canEdit('status');
+  const tile = 'flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5';
   return (
     <aside
       className="glass-float absolute bottom-6 right-6 top-6 z-30 flex w-[360px] flex-col gap-4 overflow-auto p-[18px]"
@@ -767,52 +763,58 @@ function TruckPanel({
         </button>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <span className="flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5">
+        <span className={tile}>
           <span className="text-[11px] text-muted">Phone</span>
           <span className="mono text-[12.5px]">{t.phone ? formatPhone(t.phone) : '—'}</span>
         </span>
-        <PanelInput
-          t={t}
-          field="load"
-          label="Load"
-          value={t.load}
-          mono
-          disabled={!canEdit('load')}
-        />
+        <span className={tile}>
+          <span className="text-[11px] text-muted">Load</span>
+          <InlineEdit
+            t={t}
+            field="load"
+            label="Load"
+            value={t.load}
+            placeholder="No load"
+            className="mono truncate text-[12.5px] text-text"
+            disabled={!canEdit('load')}
+          />
+        </span>
       </div>
-      <div className="flex flex-col gap-2 rounded-[16px] bg-[var(--chip)] p-1.5">
-        <PanelInput
-          t={t}
-          field="origin"
-          label={t.destination ? 'Pickup' : 'Current location'}
-          value={t.origin}
-          disabled={!canEdit('origin')}
-        />
-        <PanelInput
-          t={t}
-          field="destination"
-          label="Delivery"
-          value={t.destination}
-          disabled={!canEdit('destination')}
-        />
-        <div className="grid grid-cols-2 gap-2">
-          <PanelInput
+      <div className="flex flex-col gap-2.5 rounded-[16px] bg-[var(--chip)] p-3.5">
+        <span className="flex flex-col leading-[1.35]">
+          <span className="text-[11px] text-muted">
+            {t.destination ? 'Pickup' : 'Current location'}
+          </span>
+          <InlineEdit
             t={t}
-            field="eta_raw"
-            label="ETA"
-            value={t.eta_raw}
-            mono
-            disabled={!canEdit('eta_raw')}
+            field="origin"
+            label="Pickup"
+            value={t.origin}
+            className="font-semibold text-text"
+            disabled={!canEdit('origin')}
           />
-          <PanelInput
+        </span>
+        <span className="flex flex-col leading-[1.35]">
+          <span className="flex items-center gap-1 text-[11px] text-muted">
+            <span className="whitespace-nowrap">Delivery, ETA</span>
+            <InlineEdit
+              t={t}
+              field="eta_raw"
+              label="ETA"
+              value={t.eta_raw}
+              className="text-[11px] text-muted"
+              disabled={!canEdit('eta_raw')}
+            />
+          </span>
+          <InlineEdit
             t={t}
-            field="total"
-            label="Total $"
-            value={t.total === null ? '' : String(t.total)}
-            mono
-            disabled={!canEdit('total')}
+            field="destination"
+            label="Delivery"
+            value={t.destination}
+            className="font-semibold text-text"
+            disabled={!canEdit('destination')}
           />
-        </div>
+        </span>
       </div>
       <div className="flex flex-col gap-2">
         <span className="flex justify-between text-[11.5px] text-muted">
