@@ -31,6 +31,7 @@ import { useAuth, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useTheme } from '../lib/theme';
 import { OfflineBar, SheetModeBanner, SyncIndicator } from './Indicators';
+import { JmMark } from './JmMark';
 
 export function useAlerts() {
   return useQuery({
@@ -125,12 +126,7 @@ function Sidebar() {
   return (
     <aside className="glass relative z-[1] flex w-[236px] flex-none flex-col gap-3.5 rounded-[22px] px-3 py-3.5">
       <div className="flex items-center gap-2.5 px-1 pt-0.5">
-        <span
-          className="grid h-[22px] place-items-center rounded-[6px] bg-[var(--primary-bg)] px-1.5 text-[11px] font-bold tracking-tight text-[var(--primary-fg)]"
-          aria-hidden
-        >
-          JM
-        </span>
+        <JmMark height={22} />
         <div className="flex flex-col leading-[1.2]">
           <span className="text-[13.5px] font-semibold">JM Board</span>
           <span className="text-[11px] text-muted">Express Trucking</span>
