@@ -11,6 +11,7 @@ import {
   type TruckRow,
 } from '@jm/shared';
 import { BoardGrid } from '../components/BoardGrid';
+import { GlassBoard } from '../components/GlassBoard';
 import { TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { useMe } from '../lib/auth';
@@ -69,13 +70,24 @@ export function BoardPage() {
   if (live.isLoading) return <Loading label="Loading board…" />;
   if (live.error || !live.board) return <ErrorState error={live.error} onRetry={live.refetch} />;
 
+  // Default: the Glass board from the design. "Sheet view" is the spreadsheet grid for fast editing.
+  const setView = (v: string | null) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set('view', v);
+    else p.delete('view');
+    setParams(p, { replace: true });
+  };
+  if (params.get('view') !== 'sheet') return <GlassBoard onSheetView={() => setView('sheet')} />;
+
   const editingAllowed = live.mode !== 'SHEET' && live.online;
   const canEdit = (r: TruckRow) => editingAllowed && canEditTruckRow(me.user, r);
 
   return (
     <>
-      <TopBar title="Board">
-        <span className="text-muted">{formatDayUS(live.board.day)}</span>
+      <TopBar title="Board" subtitle={`Sheet view, ${formatDayUS(live.board.day)}`}>
+        <button className="btn btn-sm" onClick={() => setView(null)}>
+          Board view
+        </button>
       </TopBar>
       <div className="mx-3 mt-3 flex flex-wrap gap-1.5" role="toolbar" aria-label="Counters">
         {ORDER.map((k) => {

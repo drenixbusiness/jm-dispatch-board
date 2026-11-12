@@ -6,8 +6,8 @@ import { useLive } from '../lib/live';
 export function SyncIndicator() {
   const { sync, connected, mode } = useLive();
   if (!sync) return null;
-  let tone = 'text-ok';
-  let icon = <span className="inline-block size-2 rounded-full bg-ok" />;
+  let tone = '';
+  let icon = <RefreshCw size={14} />;
   let text =
     sync.last_write_at || sync.last_read_at
       ? `Synced ${formatTimeCT((sync.last_write_at ?? sync.last_read_at) as string)}`
@@ -26,12 +26,7 @@ export function SyncIndicator() {
     text = 'Sheets offline. Changes are saved and will sync.';
   }
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 text-[12px] ${tone}`}
-      role="status"
-      aria-live="polite"
-      data-testid="sync-indicator"
-    >
+    <span className={`chip ${tone}`} role="status" aria-live="polite" data-testid="sync-indicator">
       {icon}
       {text}
       {!connected && <span className="text-muted">· reconnecting…</span>}

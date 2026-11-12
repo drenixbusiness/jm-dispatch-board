@@ -7,20 +7,52 @@ import { PASSWORD_MIN_LENGTH, type MeResponse } from '@jm/shared';
 import { api, errorText } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
-function AuthCard({ children, subtitle }: { children: ReactNode; subtitle: string }) {
+/** Login card from the Glass design (JM-Login): glass card over the blurred color fields. */
+function AuthCard({
+  children,
+  subtitle,
+  title,
+  lead,
+}: {
+  children: ReactNode;
+  subtitle: string;
+  title?: string;
+  lead?: string;
+}) {
   return (
-    <div className="grid min-h-full place-items-center p-6">
-      <div className="glass w-full max-w-[380px] rounded-[22px] p-7">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-[11px] bg-accent font-serif text-[16px] font-bold text-white">
-            JM
+    <div className="relative min-h-full">
+      <div className="bg-fields" aria-hidden>
+        <i className="f1" />
+        <i className="f2" />
+        <i className="f3" />
+        <i className="f4" />
+        <i className="f5" />
+      </div>
+      <div className="relative z-[1] flex min-h-screen flex-col items-center justify-center gap-[18px] px-5 py-8">
+        <div className="auth-card flex w-full max-w-[392px] flex-col gap-[22px] rounded-[26px] px-7 pb-[26px] pt-[30px]">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-[26px] place-items-center rounded-[7px] bg-[var(--primary-bg)] px-1.5 text-[12px] font-bold text-[var(--primary-fg)]">
+              JM
+            </span>
+            <div className="flex flex-col leading-[1.2]">
+              <span className="text-[14px] font-semibold">JM Board</span>
+              <span className="text-[11.5px] text-muted">{subtitle}</span>
+            </div>
           </div>
-          <div>
-            <div className="font-serif text-[22px] leading-tight">JM Board</div>
-            <div className="text-[12px] text-muted">{subtitle}</div>
-          </div>
+          {title && (
+            <div className="flex flex-col gap-1.5">
+              <h1 className="m-0 text-[28px] font-semibold leading-[1.1] tracking-[-0.025em]">
+                {title}
+              </h1>
+              {lead && <span className="text-[13px] text-muted">{lead}</span>}
+            </div>
+          )}
+          <div>{children}</div>
         </div>
-        {children}
+        <div className="flex w-full max-w-[392px] flex-wrap justify-between gap-3 px-1.5 text-[11.5px] text-text-2">
+          <span>Trouble signing in? Ask your admin.</span>
+          <span>Times are US Central (CT)</span>
+        </div>
       </div>
     </div>
   );
@@ -59,7 +91,11 @@ export function LoginPage({ notice }: { notice?: string }) {
     }
   });
   return (
-    <AuthCard subtitle="Dispatch board · Joshua Meuzelaar LLC">
+    <AuthCard
+      subtitle="Joshua Meuzelaar LLC"
+      title="Sign in"
+      lead="Use the username your admin set up for you."
+    >
       {notice && (
         <div className="mb-3 rounded-[10px] bg-warn-soft px-3 py-2 text-warn">{notice}</div>
       )}
@@ -67,7 +103,12 @@ export function LoginPage({ notice }: { notice?: string }) {
       <form onSubmit={submit} noValidate className="flex flex-col gap-3">
         <label>
           <span className="label">Username</span>
-          <input className="input" autoComplete="username" autoFocus {...register('username')} />
+          <input
+            className="input auth-input"
+            autoComplete="username"
+            autoFocus
+            {...register('username')}
+          />
           {formState.errors.username && (
             <span className="text-[12px] text-danger">{formState.errors.username.message}</span>
           )}
@@ -75,7 +116,7 @@ export function LoginPage({ notice }: { notice?: string }) {
         <label>
           <span className="label">Password</span>
           <input
-            className="input"
+            className="input auth-input"
             type="password"
             autoComplete="current-password"
             {...register('password')}
@@ -84,17 +125,10 @@ export function LoginPage({ notice }: { notice?: string }) {
             <span className="text-[12px] text-danger">{formState.errors.password.message}</span>
           )}
         </label>
-        <button
-          className="btn btn-primary mt-2 h-9 justify-center"
-          disabled={formState.isSubmitting}
-          type="submit"
-        >
+        <button className="auth-submit mt-2" disabled={formState.isSubmitting} type="submit">
           {formState.isSubmitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-      <p className="mt-5 text-center text-[11px] text-muted">
-        Times are US Central (CT). Need access? Ask your admin.
-      </p>
     </AuthCard>
   );
 }

@@ -121,3 +121,11 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - The CEO's first page is the Dashboard (`/dashboard`); everyone else starts on the Board (`/board`; `/` redirects).
 - Admin metrics are in memory (requests, latency per route and per minute, error codes, Sheets calls and latency, write budget, sessions, event loop, database size, archive status); they reset on restart. Nothing secret is included.
 - Component CSS classes (`.btn`, `.input`, …) now live in `@layer components`, so Tailwind size utilities can override them (before, `.input { width: 100% }` always won).
+
+## Glass design applied (2026-11-13)
+
+- The design files were found in the owner's Claude artifact **"JM Board dizayn sistema"** (`project/JM-Board-Glass.dc.html` light, `JM-Board-Glass-Dark.dc.html` dark, `JM-Login.dc.html`, `NOTES.md`). They had never been copied into `design/`, which is why the first UI was an interpretation. The UI now follows them: theme tokens (`apps/web/src/styles.css`), blurred color fields, glass sidebar and main panel, the board (hero with attention count and "on the road" ring with dispatcher bubbles, Waiting for load, four stat cards, Trucks list with tabs, floating truck panel with the status picker and hotkeys) and the login card.
+- Status colors are the design's 17 hues with its pill rules (`packages/shared/src/status-colors.ts`); the Sheet's conditional formatting uses the computed light pill background. Run `setup-sheets` again to update the Sheet colors.
+- The design's list shows Status, Route, ETA and Notes; dispatchers also need Load, Origin, Destination, ETA and Total, so the truck panel has those fields too (same look as the panel tiles). The spreadsheet grid is kept as **Sheet view** (button in the Trucks card, `/board?view=sheet`) for fast keyboard editing.
+- The JM logo image (`assets/jm-mark.png`) is not in the repo yet; a "JM" mark stands in until it is added to `apps/web/public`.
+- "Waiting for load" wait time is the time since the truck's row last changed (the design read it from a "since" note).

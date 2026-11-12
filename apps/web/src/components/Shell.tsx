@@ -1,24 +1,31 @@
+/**
+ * App chrome from the owner's Glass design: blurred color fields, a glass sidebar (brand,
+ * search, Main nav, Dispatch team with colored avatars, Upcoming, user card) and one large
+ * glass main panel with a 30 px page header and a "Synced" chip.
+ */
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bell,
   CalendarClock,
+  ChevronDown,
+  Clock,
   DollarSign,
   Gauge,
   History,
-  LayoutGrid,
+  Home,
   LogOut,
   Monitor,
   Moon,
   Search,
   Settings2,
   Sun,
-  Truck,
   Users,
+  UsersRound,
 } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
-import { NavLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { can, UPCOMING, type AlertItem } from '@jm/shared';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { bucketOf, can, GROUP_PALETTE, UPCOMING, type AlertItem } from '@jm/shared';
 import { api } from '../lib/api';
 import { useAuth, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
@@ -33,6 +40,24 @@ export function useAlerts() {
   });
 }
 
+export const titleCase = (s: string) =>
+  (s || '')
+    .toLowerCase()
+    .replace(/(^|[ /&(-])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
+export const initialsOf = (s: string) =>
+  (s || '')
+    .split(/[ /&]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
+
+const navCls = (active: boolean) =>
+  `focus-ring flex h-9 flex-none items-center gap-2.5 rounded-[12px] px-2.5 text-left font-medium text-text ${
+    active ? 'bg-row-sel shadow-[0_2px_8px_rgba(10,60,50,0.10)]' : 'hover:bg-row-hover'
+  }`;
+
 function NavItem({
   to,
   icon,
@@ -45,17 +70,7 @@ function NavItem({
   count?: number;
 }) {
   return (
-    <NavLink
-      to={to}
-      end
-      className={({ isActive }) =>
-        `focus-ring flex items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-[13px] ${
-          isActive
-            ? 'bg-accent-soft text-accent font-medium'
-            : 'text-text-2 hover:bg-accent-soft/60'
-        }`
-      }
-    >
+    <NavLink to={to} end className={({ isActive }) => navCls(isActive)}>
       {icon}
       <span className="flex-1">{children}</span>
       {count !== undefined && <span className="mono text-[11px] text-muted">{count}</span>}
@@ -66,9 +81,12 @@ function NavItem({
 function Sidebar() {
   const me = useMe();
   const { board } = useLive();
+  const { resolved } = useTheme();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const loc = useLocation();
   const search = useRef<HTMLInputElement>(null);
+  const [teamOpen, setTeamOpen] = useState(true);
 
   // "/" focuses search from anywhere (not while typing in a field).
   useEffect(() => {
@@ -88,30 +106,38 @@ function Sidebar() {
 
   const groups = board?.groups ?? [];
   const counts = new Map<string, number>();
+  const alerts = new Map<string, number>();
   let upcoming = 0;
   for (const t of board?.trucks ?? []) {
     if (t.status === UPCOMING || !t.dispatcher_id) upcoming++;
-    else counts.set(t.dispatcher_id, (counts.get(t.dispatcher_id) ?? 0) + 1);
+    else {
+      counts.set(t.dispatcher_id, (counts.get(t.dispatcher_id) ?? 0) + 1);
+      if (bucketOf(t.status) === 'att')
+        alerts.set(t.dispatcher_id, (alerts.get(t.dispatcher_id) ?? 0) + 1);
+    }
   }
   const isAdmin = can(me.user.role, 'admin.details');
   const isCeoView = can(me.user.role, 'ceo.dashboard');
+  const onBoard = loc.pathname === '/board';
+  const group = params.get('group');
+  const palette = GROUP_PALETTE[resolved];
 
   return (
-    <aside className="glass m-3 mr-0 flex w-[232px] shrink-0 flex-col rounded-[18px] p-3">
-      <div className="flex items-center gap-2 px-1.5 pb-3">
-        <div className="grid size-8 place-items-center rounded-[9px] bg-accent text-white font-serif text-[14px] font-bold">
+    <aside className="glass relative z-[1] flex w-[236px] flex-none flex-col gap-3.5 rounded-[22px] px-3 py-3.5">
+      <div className="flex items-center gap-2.5 px-1 pt-0.5">
+        <span
+          className="grid h-[22px] place-items-center rounded-[6px] bg-[var(--primary-bg)] px-1.5 text-[11px] font-bold tracking-tight text-[var(--primary-fg)]"
+          aria-hidden
+        >
           JM
-        </div>
-        <div className="leading-tight">
-          <div className="font-serif text-[16px]">JM Board</div>
-          <div className="text-[11px] text-muted">Joshua Meuzelaar LLC</div>
+        </span>
+        <div className="flex flex-col leading-[1.2]">
+          <span className="text-[13.5px] font-semibold">JM Board</span>
+          <span className="text-[11px] text-muted">Joshua Meuzelaar LLC</span>
         </div>
       </div>
-      <label className="relative mb-3 block">
-        <Search
-          size={14}
-          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
-        />
+      <label className="relative block">
+        <Search size={14} className="pointer-events-none absolute left-3 top-[10px] text-muted" />
         <input
           ref={search}
           value={params.get('q') ?? ''}
@@ -125,77 +151,122 @@ function Sidebar() {
             if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
             if (e.key === 'Enter') navigate({ pathname: '/board', search: params.toString() });
           }}
-          placeholder="Search driver, unit, load…"
+          placeholder="Search trucks…"
           aria-label="Search"
-          className="focus-ring w-full rounded-[9px] border border-line bg-surface/70 py-1.5 pl-8 pr-8 text-[13px] outline-none"
+          className="h-[34px] w-full rounded-[12px] border border-[var(--chip-border)] bg-[var(--chip)] pl-8 pr-8 text-text outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent-ring)]"
         />
-        <kbd className="mono absolute right-2 top-1/2 -translate-y-1/2 rounded border border-line px-1 text-[10px] text-muted">
+        <kbd className="absolute right-[7px] top-2 flex h-[18px] items-center rounded-[6px] bg-[var(--seg)] px-1.5 text-[10.5px] text-muted">
           /
         </kbd>
       </label>
-      <nav className="flex flex-col gap-0.5">
+
+      <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden">
+        <span className="flex-none px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-faint">
+          Main
+        </span>
         {isCeoView && (
-          <NavItem to="/dashboard" icon={<Gauge size={15} />}>
+          <NavItem to="/dashboard" icon={<Gauge size={16} />}>
             Dashboard
           </NavItem>
         )}
-        <NavItem to="/board" icon={<LayoutGrid size={15} />} count={board?.counters.total}>
-          Board
-        </NavItem>
-        <NavItem to="/yesterday" icon={<CalendarClock size={15} />}>
-          Yesterday
-        </NavItem>
-        <NavItem to="/gross" icon={<DollarSign size={15} />}>
+        <button
+          onClick={() => navigate('/board')}
+          className={navCls(onBoard && !group)}
+          aria-current={onBoard && !group ? 'page' : undefined}
+        >
+          <Home size={16} />
+          <span className="flex-1">Board</span>
+          <span className="mono text-[11px] text-muted">{board?.counters.total}</span>
+        </button>
+        <button
+          onClick={() => setTeamOpen((o) => !o)}
+          className={navCls(false)}
+          aria-expanded={teamOpen}
+        >
+          <UsersRound size={16} />
+          <span className="flex-1">Dispatch team</span>
+          <ChevronDown
+            size={14}
+            className="text-muted transition-transform"
+            style={{ transform: teamOpen ? 'none' : 'rotate(-90deg)' }}
+          />
+        </button>
+        {teamOpen && (
+          <div className="ml-[18px] flex flex-none flex-col gap-px border-l border-line pl-2">
+            {groups.map((g, i) => {
+              const sel = onBoard && group === g.dispatcher_id;
+              const a = alerts.get(g.dispatcher_id) ?? 0;
+              return (
+                <button
+                  key={g.dispatcher_id}
+                  onClick={() => navigate(`/board?group=${g.dispatcher_id}`)}
+                  className={`focus-ring flex h-[34px] flex-none items-center gap-[9px] rounded-[11px] pl-1.5 pr-2.5 text-left ${
+                    sel ? 'bg-row-sel shadow-[0_2px_8px_rgba(10,60,50,0.10)]' : 'hover:bg-row-hover'
+                  } ${me.user.dispatcher_id === g.dispatcher_id ? 'font-semibold' : ''}`}
+                >
+                  <span
+                    className="grid size-[22px] flex-none place-items-center rounded-full text-[9.5px] font-semibold text-white"
+                    style={{ background: palette[i % palette.length] }}
+                  >
+                    {initialsOf(g.label)}
+                  </span>
+                  <span className="truncate">{titleCase(g.label)}</span>
+                  <span className="ml-auto flex items-center gap-1.5">
+                    {a > 0 && (
+                      <span
+                        className="grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-accent px-[5px] text-[10.5px] font-semibold text-[var(--primary-fg)]"
+                        title={`${a} need attention`}
+                      >
+                        {a}
+                      </span>
+                    )}
+                    <span className="mono text-[11px] text-muted">
+                      {counts.get(g.dispatcher_id) ?? 0}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <button
+          onClick={() => navigate('/board?group=UPCOMING')}
+          className={navCls(onBoard && group === 'UPCOMING')}
+        >
+          <Clock size={16} />
+          <span className="flex-1">Upcoming</span>
+          <span className="mono text-[11px] text-muted">{upcoming}</span>
+        </button>
+
+        <span className="mt-2 flex-none px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-faint">
+          Work
+        </span>
+        <NavItem to="/gross" icon={<DollarSign size={16} />}>
           Gross
         </NavItem>
         {isCeoView && (
           <>
-            <NavItem to="/gross/history" icon={<History size={15} />}>
+            <NavItem to="/gross/history" icon={<History size={16} />}>
               Gross history
             </NavItem>
-            <NavItem to="/fleet" icon={<Users size={15} />}>
+            <NavItem to="/fleet" icon={<Users size={16} />}>
               Drivers
             </NavItem>
           </>
         )}
-        <NavItem to="/alerts" icon={<Bell size={15} />}>
+        <NavItem to="/yesterday" icon={<CalendarClock size={16} />}>
+          Yesterday
+        </NavItem>
+        <NavItem to="/alerts" icon={<Bell size={16} />}>
           Alerts
         </NavItem>
         {isAdmin && (
-          <NavItem to="/admin" icon={<Settings2 size={15} />}>
+          <NavItem to="/admin" icon={<Settings2 size={16} />}>
             Admin
           </NavItem>
         )}
       </nav>
-      <div className="mt-4 px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted">
-        Dispatch team
-      </div>
-      <div className="flex flex-col gap-0.5 overflow-auto">
-        {groups.map((g) => (
-          <button
-            key={g.dispatcher_id}
-            onClick={() => navigate(`/board?group=${g.dispatcher_id}`)}
-            className={`focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-1 text-left text-[13px] hover:bg-accent-soft/60 ${
-              me.user.dispatcher_id === g.dispatcher_id ? 'font-medium text-text' : 'text-text-2'
-            }`}
-          >
-            <Truck size={13} className="text-muted" />
-            <span className="flex-1 truncate">{g.label}</span>
-            <span className="mono text-[11px] text-muted">{counts.get(g.dispatcher_id) ?? 0}</span>
-          </button>
-        ))}
-        <button
-          onClick={() => navigate('/board?group=UPCOMING')}
-          className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-1 text-left text-[13px] text-text-2 hover:bg-accent-soft/60"
-        >
-          <span className="inline-block size-[13px] rounded-full border border-dashed border-muted" />
-          <span className="flex-1">Upcoming</span>
-          <span className="mono text-[11px] text-muted">{upcoming}</span>
-        </button>
-      </div>
-      <div className="mt-auto pt-3">
-        <UserMenu />
-      </div>
+      <UserMenu />
     </aside>
   );
 }
@@ -204,27 +275,36 @@ function UserMenu() {
   const me = useMe();
   const { logout } = useAuth();
   const { pref, setPref } = useTheme();
+  const { connected } = useLive();
   const item =
-    'focus-ring flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-accent-soft';
+    'focus-ring flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none data-[highlighted]:bg-row-hover';
   return (
     <Dropdown.Root>
-      <Dropdown.Trigger className="focus-ring flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-accent-soft/60">
-        <span className="grid size-7 place-items-center rounded-full bg-accent-soft text-[12px] font-semibold text-accent">
-          {me.user.display_name.slice(0, 1).toUpperCase()}
+      <Dropdown.Trigger className="focus-ring flex w-full items-center gap-2.5 rounded-[14px] border border-[var(--chip-border)] bg-[var(--chip)] p-2 text-left">
+        <span className="grid size-[30px] flex-none place-items-center rounded-full bg-[var(--primary-bg)] text-[11px] font-semibold text-[var(--primary-fg)]">
+          {initialsOf(me.user.display_name)}
         </span>
-        <span className="flex-1 leading-tight">
-          <span className="block text-[13px]">{me.user.display_name}</span>
-          <span className="block text-[11px] text-muted capitalize">{me.user.role}</span>
+        <span className="flex min-w-0 flex-col leading-[1.25]">
+          <span className="truncate text-[12.5px] font-semibold">{me.user.display_name}</span>
+          <span className="text-[11px] capitalize text-muted">{me.user.role}</span>
         </span>
+        <span
+          className="ml-auto size-2 flex-none rounded-full"
+          style={{
+            background: connected ? '#2f9e5f' : '#b7791a',
+            boxShadow: `0 0 0 3px ${connected ? 'rgba(47,158,95,0.2)' : 'rgba(183,121,26,0.2)'}`,
+          }}
+          title={connected ? 'Live' : 'Reconnecting'}
+        />
       </Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Content
           side="top"
           align="start"
           sideOffset={6}
-          className="panel z-50 min-w-[200px] p-1"
+          className="glass-float z-50 min-w-[210px] p-1.5"
         >
-          <Dropdown.Label className="px-2 py-1 text-[11px] uppercase tracking-wider text-muted">
+          <Dropdown.Label className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-faint">
             Theme
           </Dropdown.Label>
           <Dropdown.RadioGroup
@@ -257,7 +337,7 @@ function CriticalBanner() {
   if (crit.length === 0) return null;
   return (
     <div
-      className="flex items-center gap-2 bg-danger px-4 py-2 font-medium text-white"
+      className="mx-6 mt-5 flex items-center gap-2 rounded-[14px] bg-[#e0463a] px-4 py-2 font-medium text-white"
       role="alert"
       data-testid="critical-banner"
     >
@@ -270,23 +350,35 @@ function CriticalBanner() {
   );
 }
 
-export function TopBar({ title, children }: { title: ReactNode; children?: ReactNode }) {
+/** Page header: 30 px title, optional subtitle, then the Synced chip and page actions. */
+export function TopBar({
+  title,
+  subtitle,
+  children,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  children?: ReactNode;
+}) {
   const alerts = useAlerts();
   const n = alerts.data?.items.length ?? 0;
   return (
-    <header className="glass mx-3 mt-3 flex items-center gap-4 rounded-[18px] px-4 py-2.5">
-      <h1 className="font-serif text-[20px] leading-none">{title}</h1>
-      <SyncIndicator />
-      <div className="ml-auto flex items-center gap-2">
+    <header className="flex flex-none flex-wrap items-start gap-4 px-6 pb-2 pt-[22px]">
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <h1 className="m-0 text-[30px] font-semibold leading-[1.1] tracking-[-0.025em]">{title}</h1>
+        {subtitle && <span className="text-[13px] text-muted">{subtitle}</span>}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
         {children}
+        <SyncIndicator />
         <NavLink
           to="/alerts"
-          className="focus-ring relative rounded-full p-1.5 hover:bg-accent-soft"
+          className="chip focus-ring relative !px-2.5"
           aria-label={`Alerts (${n})`}
         >
-          <Bell size={17} />
+          <Bell size={15} />
           {n > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">
+            <span className="absolute -right-1 -top-1 grid min-w-[18px] place-items-center rounded-full bg-[#e0463a] px-1 text-[10px] font-semibold text-white">
               {n}
             </span>
           )}
@@ -298,14 +390,23 @@ export function TopBar({ title, children }: { title: ReactNode; children?: React
 
 export function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full">
-      <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col">
-        <CriticalBanner />
-        <SheetModeBanner />
-        <OfflineBar />
-        {children}
-      </main>
+    <div className="relative h-full">
+      <div className="bg-fields" aria-hidden>
+        <i className="f1" />
+        <i className="f2" />
+        <i className="f3" />
+        <i className="f4" />
+        <i className="f5" />
+      </div>
+      <div className="relative z-[1] flex h-full gap-3.5 p-3.5">
+        <Sidebar />
+        <main className="glass-main flex min-w-0 flex-1 flex-col overflow-hidden">
+          <CriticalBanner />
+          <SheetModeBanner />
+          <OfflineBar />
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

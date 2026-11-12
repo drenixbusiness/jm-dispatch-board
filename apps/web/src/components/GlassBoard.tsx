@@ -1,0 +1,866 @@
+/**
+ * The board in the owner's Glass design (JM-Board-Glass / -Dark): a hero card with the trucks
+ * that need attention and the "on the road" ring with dispatcher bubbles, a "Waiting for load"
+ * card, four stat cards, the Trucks list (tabs All / Attention / On the road / Waiting /
+ * Off duty, attention first) and a floating truck panel with the status picker (press a letter),
+ * the working fields and notes. Saving goes through the same optimistic write path as the grid.
+ */
+import { ArrowUpRight, Loader2, Lock, Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  bucketOf,
+  canEditTruckRow,
+  COUNTER_FILTERS,
+  COUNTER_LABELS,
+  editableFields,
+  formatMoney,
+  formatPhone,
+  GROUP_PALETTE,
+  isAdmin,
+  STATUS_COLORS,
+  STATUSES,
+  UPCOMING,
+  type Bucket,
+  type Counters,
+  type GroupHeader,
+  type TruckRow,
+  type WorkingField,
+} from '@jm/shared';
+import { cellKey, useLive } from '../lib/live';
+import { useMe } from '../lib/auth';
+import { useTheme } from '../lib/theme';
+import { initialsOf, titleCase, TopBar } from './Shell';
+import { StatusPill } from './StatusPill';
+
+type Tab = 'all' | 'att' | 'roll' | 'ready' | 'off';
+const TABS: [Tab, string][] = [
+  ['all', 'All'],
+  ['att', 'Attention'],
+  ['roll', 'On the road'],
+  ['ready', 'Waiting'],
+  ['off', 'Off duty'],
+];
+
+function matches(r: TruckRow, q: string): boolean {
+  const s = q.toLowerCase();
+  return [r.driver, r.unit, r.load, r.origin, r.destination, r.notes, r.phone, r.status]
+    .join(' ')
+    .toLowerCase()
+    .includes(s);
+}
+
+function ago(iso: string): string {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (!Number.isFinite(m)) return '';
+  return m >= 60 * 24
+    ? `${Math.floor(m / 1440)}d`
+    : m >= 60
+      ? `${Math.floor(m / 60)}h ${m % 60}m`
+      : `${m}m`;
+}
+
+function greeting(): string {
+  const h = Number(
+    new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hour12: false,
+      timeZone: 'America/Chicago',
+    }).format(new Date()),
+  );
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+const todayLong = () =>
+  new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'America/Chicago',
+  }).format(new Date());
+
+const card = 'panel'; // rgba glass card, radius 22, blur 20
+
+export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
+  const me = useMe();
+  const live = useLive();
+  const { resolved } = useTheme();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const view = params.get('group'); // dispatcher id, 'UPCOMING' or null (all)
+  const f = params.get('f') as keyof Counters | null;
+  const tab = (params.get('tab') as Tab | null) ?? 'all';
+  const [sel, setSel] = useState<string | null>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const palette = GROUP_PALETTE[resolved];
+
+  const set = (patch: Record<string, string | null>) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) p.delete(k);
+      else p.set(k, v);
+    }
+    setParams(p, { replace: true });
+  };
+
+  const board = live.board;
+  const all = useMemo(() => board?.trucks ?? [], [board]);
+  const groups = board?.groups ?? [];
+  const gIdx = new Map(groups.map((g, i) => [g.dispatcher_id, i]));
+  const known = new Set(groups.map((g) => g.dispatcher_id));
+  const isUp = (t: TruckRow) =>
+    t.status === UPCOMING || !t.dispatcher_id || !known.has(t.dispatcher_id);
+
+  const base = all.filter(
+    (t) =>
+      (view === 'UPCOMING' ? isUp(t) : view ? !isUp(t) && t.dispatcher_id === view : !isUp(t)) &&
+      (!q || matches(t, q)) &&
+      (!f || !COUNTER_FILTERS[f] || COUNTER_FILTERS[f](t.status)),
+  );
+  const cnt: Record<Bucket, number> = { att: 0, roll: 0, ready: 0, off: 0, up: 0 };
+  for (const t of base) cnt[bucketOf(t.status)]++;
+  const shown = base
+    .filter((t) => tab === 'all' || bucketOf(t.status) === tab)
+    .slice()
+    .sort((a, b) => Number(bucketOf(b.status) === 'att') - Number(bucketOf(a.status) === 'att'));
+  const ids = shown.map((t) => t.truck_id);
+  const selT = sel ? all.find((t) => t.truck_id === sel) : undefined;
+
+  const editingAllowed = live.mode !== 'SHEET' && live.online;
+  const fields = editableFields(me.user);
+  const canEdit = (t: TruckRow, field: WorkingField) =>
+    editingAllowed && fields.includes(field) && canEditTruckRow(me.user, t);
+
+  // Keyboard: arrows move, a letter sets the status, Esc closes the panel.
+  const stateRef = useRef({ ids, sel, selT });
+  stateRef.current = { ids, sel, selT };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing =
+        t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const s = stateRef.current;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const i = s.sel ? s.ids.indexOf(s.sel) : -1;
+        const ni = e.key === 'ArrowDown' ? Math.min(s.ids.length - 1, i + 1) : Math.max(0, i - 1);
+        const id = s.ids[ni];
+        if (id) setSel(id);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSel(null);
+        return;
+      }
+      if (e.key.length !== 1 || !s.selT) return;
+      const st = STATUSES.find((x) => x.hotkey === e.key.toLowerCase());
+      if (st && canEdit(s.selT, 'status')) {
+        if (st.code === UPCOMING && (me.user.role === 'dispatch' || me.user.role === 'update'))
+          return;
+        e.preventDefault();
+        void live.editCell(s.selT.truck_id, 'status', st.code);
+      }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  });
+
+  const toList = (t: Tab) => {
+    set({ tab: t === 'all' ? null : t });
+    const l = listRef.current;
+    const sc = scrollRef.current;
+    if (l && sc) sc.scrollTo({ top: l.offsetTop - 12, behavior: 'smooth' });
+  };
+
+  const g: GroupHeader | undefined = view
+    ? groups.find((x) => x.dispatcher_id === view)
+    : undefined;
+  const firstName = me.user.display_name.split(' ')[0] ?? me.user.display_name;
+  const title = g
+    ? titleCase(g.label)
+    : view === 'UPCOMING'
+      ? 'Upcoming'
+      : `${greeting()}, ${firstName}`;
+  const subtitle = g
+    ? `Dispatch team, ${base.length} trucks`
+    : view === 'UPCOMING'
+      ? `${base.length} drivers starting soon`
+      : `${todayLong()}. ${cnt.att} ${cnt.att === 1 ? 'truck needs' : 'trucks need'} your attention.`;
+
+  // Hero
+  const total = base.length || 1;
+  const pct = Math.round((cnt.roll / total) * 100);
+  const C = 2 * Math.PI * 62;
+  const byStatus: Record<string, number> = {};
+  for (const t of base)
+    if (bucketOf(t.status) === 'att') byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
+  const breakdown = Object.entries(byStatus)
+    .map(([k, n]) => `${n} ${(STATUS_COLORS[k]?.label ?? k).toLowerCase()}`)
+    .join(', ');
+  const bubbleGroups =
+    view && view !== 'UPCOMING' ? groups.filter((x) => x.dispatcher_id === view) : groups;
+
+  // Waiting for load: READY / HOLD FOR LOAD, longest since the last change first.
+  const waiting = base
+    .filter((t) => bucketOf(t.status) === 'ready')
+    .sort((a, b) => a.updated_at_utc.localeCompare(b.updated_at_utc));
+
+  const gross = base.reduce((a, t) => a + (t.total ?? 0), 0);
+  const loads = base.filter((t) => t.load).length;
+  const showDisp = !view || view === 'UPCOMING';
+
+  if (!board) return null;
+
+  const statCard = (k: Tab, label: string, n: number, sub: string, dot: string) => {
+    const on = tab === k;
+    return (
+      <button
+        key={k}
+        onClick={() => toList(on ? 'all' : k)}
+        aria-pressed={on}
+        className={`flex flex-col gap-3.5 rounded-[20px] border p-4 text-left transition-transform hover:-translate-y-1 ${
+          on ? 'border-line-strong bg-row-sel' : 'border-[var(--card-border)] bg-card'
+        } shadow-[var(--shadow)] backdrop-blur-[20px]`}
+        data-stat={k}
+      >
+        <span className="flex w-full items-center justify-between">
+          <span className="grid size-8 place-items-center rounded-full bg-[var(--row-sel)]">
+            <span className="size-[9px] rounded-full" style={{ background: dot }} />
+          </span>
+          {on && (
+            <span className="flex h-[22px] items-center rounded-[11px] bg-[var(--seg)] px-[9px] text-[11px] font-semibold">
+              Filtered
+            </span>
+          )}
+        </span>
+        <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+          {n}
+        </span>
+        <span className="flex flex-col gap-0.5">
+          <span className="text-[13px] font-semibold">{label}</span>
+          <span className="text-[11.5px] opacity-75">{sub}</span>
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <TopBar title={title} subtitle={subtitle}>
+        {g && (
+          <span className="flex flex-wrap gap-1.5">
+            <span className="chip !h-[26px] !px-[11px] !text-[12px]">
+              <span className="text-muted">Update</span>
+              <span className="font-semibold">{g.main_upd ? titleCase(g.main_upd) : '—'}</span>
+            </span>
+            <span className="chip !h-[26px] !px-[11px] !text-[12px]">
+              <span className="text-muted">Afterhours</span>
+              <span className="font-semibold">
+                {g.afterhours ? g.afterhours.split('/').join(', ') : '—'}
+              </span>
+            </span>
+          </span>
+        )}
+        {isAdmin(me.user.role) && (
+          <button className="btn btn-primary" onClick={() => navigate('/fleet')}>
+            <Plus size={14} strokeWidth={2.4} /> Add truck
+          </button>
+        )}
+      </TopBar>
+
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+        data-testid="glass-board"
+      >
+        <div className="flex flex-col gap-4 px-6 pb-6 pt-2">
+          {f && (
+            <div className="flex items-center gap-2 text-[12px]">
+              <span className="chip !h-7">
+                Filter: {COUNTER_LABELS[f]}
+                <button aria-label="Clear filter" onClick={() => set({ f: null })}>
+                  <X size={12} />
+                </button>
+              </span>
+            </div>
+          )}
+          {view !== 'UPCOMING' && (
+            <>
+              <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-[minmax(0,1.9fr)_minmax(250px,1fr)]">
+                <section
+                  className="relative flex flex-wrap gap-5 overflow-hidden rounded-[22px] px-6 py-[22px] text-white"
+                  style={{
+                    background: 'var(--hero)',
+                    boxShadow: 'var(--hero-shadow)',
+                    border: '1px solid var(--hero-border)',
+                  }}
+                  data-testid="hero"
+                >
+                  <div className="absolute -right-[60px] -top-20 size-[280px] rounded-full bg-white/10" />
+                  <div className="relative flex min-w-0 flex-[1_1_280px] flex-col gap-3.5">
+                    <span className="flex h-[26px] items-center gap-[7px] self-start rounded-[13px] border border-white/30 bg-white/20 px-[11px] text-[12px] font-medium">
+                      <span className="size-1.5 rounded-full bg-white" />
+                      {g ? titleCase(g.label) : 'All teams'}, {base.length} trucks
+                    </span>
+                    <h2 className="m-0 text-[30px] font-semibold leading-[1.1] tracking-[-0.025em]">
+                      {cnt.att
+                        ? `${cnt.att} ${cnt.att === 1 ? 'truck needs' : 'trucks need'}`
+                        : 'Every truck is'}{' '}
+                      <span className="font-serif font-normal italic">
+                        {cnt.att ? 'attention' : 'rolling'}
+                      </span>
+                    </h2>
+                    <span className="max-w-[440px] text-[13px] leading-[1.45] text-white/90">
+                      {cnt.att
+                        ? `${breakdown.charAt(0).toUpperCase()}${breakdown.slice(1)}. Open a truck to call the driver or change its status.`
+                        : 'Nothing is blocked right now.'}
+                    </span>
+                    <div className="flex gap-[22px] pt-1">
+                      {(
+                        [
+                          [cnt.roll, 'On the road'],
+                          [cnt.ready, 'Waiting'],
+                          [cnt.off, 'Off duty'],
+                        ] as const
+                      ).map(([n, l]) => (
+                        <span
+                          key={l}
+                          className="flex flex-col gap-0.5 border-r border-white/25 pr-[22px]"
+                        >
+                          <span className="text-[22px] font-semibold tracking-[-0.02em] tabular-nums">
+                            {n}
+                          </span>
+                          <span className="text-[11.5px] text-white/80">{l}</span>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => toList('att')}
+                        className="flex h-[34px] items-center gap-1.5 rounded-[17px] px-4 text-[12.5px] font-semibold"
+                        style={{ background: 'var(--hero-btn-bg)', color: 'var(--hero-btn-fg)' }}
+                      >
+                        Show issues <ArrowUpRight size={13} strokeWidth={2.2} />
+                      </button>
+                      <button
+                        onClick={() => toList('all')}
+                        className="flex h-[34px] items-center rounded-[17px] border border-white/55 px-4 text-[12.5px] font-medium hover:bg-white/15"
+                      >
+                        All trucks
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative size-[200px] flex-none self-center">
+                    <svg
+                      width="200"
+                      height="200"
+                      viewBox="0 0 200 200"
+                      className="absolute inset-0"
+                      aria-hidden
+                    >
+                      <circle
+                        cx="100"
+                        cy="100"
+                        r="62"
+                        fill="none"
+                        stroke="rgba(255,255,255,0.22)"
+                        strokeWidth="10"
+                      />
+                      <circle
+                        cx="100"
+                        cy="100"
+                        r="62"
+                        fill="none"
+                        stroke="var(--hero-ring)"
+                        strokeWidth="10"
+                        strokeLinecap="round"
+                        strokeDasharray={`${((C * pct) / 100).toFixed(1)} ${C.toFixed(1)}`}
+                        transform="rotate(-90 100 100)"
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center">
+                      <span className="text-[30px] font-semibold tracking-[-0.03em]">{pct}%</span>
+                      <span className="text-[11.5px] text-white/85">on the road</span>
+                    </div>
+                    {bubbleGroups.map((bg, i) => {
+                      const ang =
+                        ((-90 + (360 / Math.max(bubbleGroups.length, 1)) * i) * Math.PI) / 180;
+                      const mine = all.filter(
+                        (t) => !isUp(t) && t.dispatcher_id === bg.dispatcher_id,
+                      );
+                      const a = mine.filter((t) => bucketOf(t.status) === 'att').length;
+                      return (
+                        <button
+                          key={bg.dispatcher_id}
+                          onClick={() => set({ group: bg.dispatcher_id, tab: null })}
+                          title={`${titleCase(bg.label)}, ${mine.length} trucks`}
+                          className="absolute grid size-[30px] place-items-center rounded-full border-2 text-[10px] font-semibold text-white shadow-[0_4px_10px_rgba(5,50,42,0.25)] hover:scale-110"
+                          style={{
+                            left: Math.round(100 + 88 * Math.cos(ang) - 15),
+                            top: Math.round(100 + 88 * Math.sin(ang) - 15),
+                            background: palette[(gIdx.get(bg.dispatcher_id) ?? 0) % palette.length],
+                            borderColor: 'var(--bubble-border)',
+                          }}
+                        >
+                          {initialsOf(bg.label)}
+                          {a > 0 && (
+                            <span
+                              className="absolute -right-[3px] -top-[3px] size-2.5 rounded-full border-2 bg-[#ffd166]"
+                              style={{ borderColor: 'var(--accent)' }}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section
+                  className={`${card} flex min-w-0 flex-col gap-3 p-[18px]`}
+                  data-testid="waiting"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[36px] font-semibold leading-none tracking-[-0.04em] text-accent tabular-nums">
+                      {waiting.length}
+                    </span>
+                    <span className="flex min-w-0 flex-col leading-[1.25]">
+                      <span className="text-[14px] font-semibold">Waiting for load</span>
+                      <span className="text-[11.5px] text-muted">
+                        Ready or holding, longest wait first
+                      </span>
+                    </span>
+                  </div>
+                  {waiting.length === 0 && (
+                    <span className="rounded-[12px] bg-[var(--chip)] px-2.5 py-3.5 text-[12px] text-muted">
+                      Every truck has a load.
+                    </span>
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    {waiting.slice(0, 4).map((t) => (
+                      <button
+                        key={t.truck_id}
+                        onClick={() => setSel(t.truck_id)}
+                        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 rounded-[12px] border border-[var(--card-border)] bg-[var(--chip)] px-[11px] py-[9px] text-left hover:bg-row-hover"
+                      >
+                        <span className="flex min-w-0 items-center gap-[7px]">
+                          <span
+                            className="size-1.5 flex-none rounded-full"
+                            style={{
+                              background: STATUS_COLORS[t.status]?.[resolved].dot,
+                              boxShadow: '0 0 0 1px var(--line-strong)',
+                            }}
+                          />
+                          <span className="truncate text-[12.5px] font-semibold">
+                            Unit {t.unit}, {titleCase(t.driver)}
+                          </span>
+                        </span>
+                        <span className="mono text-[11.5px] font-medium text-accent">
+                          {ago(t.updated_at_utc)}
+                        </span>
+                        <span className="col-span-2 truncate pl-[13px] text-[11px] text-muted">
+                          {[t.origin, t.eq, t.notes].filter(Boolean).join('  ·  ') ||
+                            STATUS_COLORS[t.status]?.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {waiting.length > 4 && (
+                    <button
+                      onClick={() => toList('ready')}
+                      className="flex h-[30px] items-center self-start rounded-[15px] border border-[rgba(2,131,111,0.35)] bg-[var(--chip)] px-3 text-[12px] font-medium text-accent hover:bg-row-hover"
+                    >
+                      Show all {waiting.length}
+                    </button>
+                  )}
+                </section>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+                {statCard(
+                  'roll',
+                  'On the road',
+                  cnt.roll,
+                  'Dispatched through delivery',
+                  '#2f7de1',
+                )}
+                {statCard(
+                  'ready',
+                  'Waiting for load',
+                  cnt.ready,
+                  'Ready or holding',
+                  resolved === 'dark' ? '#e3ece9' : '#13302a',
+                )}
+                {statCard('off', 'Off duty', cnt.off, 'Rest, shop or home', '#7c8c87')}
+                <div
+                  className="flex flex-col gap-3.5 rounded-[20px] border border-white/35 p-4 text-white"
+                  style={{
+                    background: 'linear-gradient(140deg, #13a088, #02836f)',
+                    boxShadow: '0 12px 28px rgba(2,131,111,0.30)',
+                  }}
+                  data-stat="gross"
+                >
+                  <span className="grid size-8 place-items-center rounded-full bg-white/20">
+                    <span className="size-[9px] rounded-full bg-white" />
+                  </span>
+                  <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+                    {formatMoney(gross).replace(/\.\d\d$/, '')}
+                  </span>
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[13px] font-semibold">Gross booked</span>
+                    <span className="text-[11.5px] opacity-75">Across {loads} loads</span>
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
+
+          <section ref={listRef} className={`${card} flex flex-col`} data-testid="truck-list">
+            <div className="flex flex-wrap items-center gap-3 px-[18px] pb-3 pt-4">
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[15px] font-semibold">Trucks</span>
+                <span className="text-[11.5px] text-muted">
+                  {shown.length} of {base.length} shown, attention first
+                </span>
+              </span>
+              <div className="seg ml-auto" role="tablist" aria-label="Filter trucks">
+                {TABS.map(([k, l]) => (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={tab === k}
+                    onClick={() => set({ tab: k === 'all' ? null : k })}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <button
+                className="btn btn-sm"
+                onClick={onSheetView}
+                title="Spreadsheet view for fast editing"
+              >
+                Sheet view
+              </button>
+            </div>
+            <div
+              className="grid items-center gap-3.5 px-[18px] pb-2 text-[11px] font-medium text-faint"
+              style={{ gridTemplateColumns: cols(showDisp) }}
+            >
+              <span>Unit</span>
+              <span>Driver</span>
+              {showDisp && <span>Dispatch</span>}
+              <span>Status</span>
+              <span>Route</span>
+              <span>ETA</span>
+              <span className="max-[1180px]:hidden">Notes</span>
+            </div>
+            <div className="flex flex-col gap-1 px-2 pb-2.5">
+              {shown.map((t) => {
+                const isSel = sel === t.truck_id;
+                const att = bucketOf(t.status) === 'att';
+                const flash = live.flashes.get(cellKey(t.truck_id, 'status'));
+                return (
+                  <div
+                    key={t.truck_id}
+                    role="button"
+                    tabIndex={0}
+                    data-truck={t.truck_id}
+                    onClick={() => setSel(t.truck_id)}
+                    onKeyDown={(e) => e.key === 'Enter' && setSel(t.truck_id)}
+                    className={`focus-ring grid min-h-[52px] cursor-pointer items-center gap-3.5 rounded-[14px] px-2.5 py-1.5 transition-colors hover:bg-row-hover ${
+                      isSel
+                        ? 'bg-row-sel shadow-[inset_0_0_0_1.5px_var(--accent)]'
+                        : att
+                          ? 'bg-row-att'
+                          : 'bg-row'
+                    } ${flash ? (flash.kind === 'conflict' ? 'flash-conflict' : 'flash-remote') : ''}`}
+                    style={{ gridTemplateColumns: cols(showDisp) }}
+                  >
+                    <span className="whitespace-nowrap text-[12px] text-muted">
+                      Unit: <span className="mono font-medium text-text">{t.unit}</span>
+                    </span>
+                    <span className="truncate font-semibold" title={t.driver}>
+                      {titleCase(t.driver)}
+                    </span>
+                    {showDisp && (
+                      <span className="truncate text-[12.5px] text-muted">
+                        {isUp(t)
+                          ? 'Not assigned'
+                          : titleCase(
+                              groups.find((x) => x.dispatcher_id === t.dispatcher_id)?.label ?? '',
+                            )}
+                      </span>
+                    )}
+                    <span className="min-w-0">
+                      <StatusPill code={t.status} label wide />
+                    </span>
+                    <span
+                      className="truncate text-[12.5px]"
+                      title={`${t.origin} → ${t.destination}`}
+                    >
+                      {t.origin}
+                      {t.destination ? `  →  ${t.destination}` : ''}
+                    </span>
+                    <span className="mono truncate text-[11.5px] text-text-2">
+                      {t.eta_raw || '—'}
+                    </span>
+                    <span
+                      className="truncate text-[12px] text-muted max-[1180px]:hidden"
+                      title={t.notes}
+                    >
+                      {t.notes}
+                    </span>
+                  </div>
+                );
+              })}
+              {shown.length === 0 && (
+                <div className="px-3 py-8 text-muted">
+                  No trucks match. Clear the search or the filter.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {selT && (
+        <TruckPanel
+          t={selT}
+          group={
+            isUp(selT)
+              ? 'not assigned'
+              : titleCase(groups.find((x) => x.dispatcher_id === selT.dispatcher_id)?.label ?? '')
+          }
+          canEdit={(field) => canEdit(selT, field)}
+          allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
+          onClose={() => setSel(null)}
+        />
+      )}
+    </>
+  );
+}
+
+const cols = (showDisp: boolean) =>
+  [
+    '96px',
+    'minmax(130px, 1.2fr)',
+    ...(showDisp ? ['minmax(80px, 0.6fr)'] : []),
+    '136px',
+    'minmax(150px, 1.5fr)',
+    'minmax(90px, 0.7fr)',
+    'minmax(130px, 1.2fr)',
+  ].join(' ');
+
+function FieldState({ truck, field }: { truck: string; field: string }) {
+  const { cells } = useLive();
+  const c = cells.get(cellKey(truck, field));
+  if (!c) return null;
+  if (c.state === 'saving')
+    return <Loader2 size={11} className="spin text-muted" aria-label="saving" />;
+  if (c.state === 'saved')
+    return (
+      <span className="fade-tick text-[11px] text-ok" aria-label="saved">
+        ✓
+      </span>
+    );
+  if (c.state === 'failed')
+    return (
+      <span className="text-[11px] text-danger" role="alert">
+        {c.message}
+      </span>
+    );
+  return null;
+}
+
+function PanelInput({
+  t,
+  field,
+  label,
+  value,
+  mono,
+  disabled,
+}: {
+  t: TruckRow;
+  field: WorkingField;
+  label: string;
+  value: string;
+  mono?: boolean;
+  disabled: boolean;
+}) {
+  const live = useLive();
+  const [v, setV] = useState<string | null>(null);
+  const shown = v ?? value;
+  return (
+    <label className="flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5">
+      <span className="flex items-center gap-1.5 text-[11px] text-muted">
+        {label}
+        {disabled && <Lock size={10} aria-label="read-only" />}
+        <span className="ml-auto">
+          <FieldState truck={t.truck_id} field={field} />
+        </span>
+      </span>
+      <input
+        aria-label={`${label} ${t.truck_id}`}
+        className={`w-full border-0 bg-transparent p-0 text-[12.5px] text-text outline-none ${mono ? 'mono' : 'font-semibold'}`}
+        value={shown}
+        disabled={disabled}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') {
+            setV(null);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        onBlur={() => {
+          if (v !== null && v !== value) void live.editCell(t.truck_id, field, v);
+          setV(null);
+        }}
+      />
+    </label>
+  );
+}
+
+function TruckPanel({
+  t,
+  group,
+  canEdit,
+  allowUpcoming,
+  onClose,
+}: {
+  t: TruckRow;
+  group: string;
+  canEdit: (f: WorkingField) => boolean;
+  allowUpcoming: boolean;
+  onClose: () => void;
+}) {
+  const live = useLive();
+  const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => setDraft(null), [t.truck_id]);
+  const statusOk = canEdit('status');
+  return (
+    <aside
+      className="glass-float absolute bottom-6 right-6 top-6 z-30 flex w-[360px] flex-col gap-4 overflow-auto p-[18px]"
+      aria-label={`Truck ${t.unit}`}
+      data-testid="truck-panel"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-[12px] text-muted">
+            Unit: <span className="mono font-medium text-text">{t.unit}</span>
+          </span>
+          <span className="text-[20px] font-semibold leading-[1.15] tracking-[-0.02em]">
+            {titleCase(t.driver)}
+          </span>
+          <span className="text-[12px] text-muted">Dispatch: {group}</span>
+        </span>
+        <button
+          onClick={onClose}
+          title="Close (Esc)"
+          aria-label="Close"
+          className="grid size-8 flex-none place-items-center rounded-full bg-[var(--seg)] hover:bg-row-hover"
+        >
+          <X size={14} />
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <span className="flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5">
+          <span className="text-[11px] text-muted">Phone</span>
+          <span className="mono text-[12.5px]">{t.phone ? formatPhone(t.phone) : '—'}</span>
+        </span>
+        <PanelInput
+          t={t}
+          field="load"
+          label="Load"
+          value={t.load}
+          mono
+          disabled={!canEdit('load')}
+        />
+      </div>
+      <div className="flex flex-col gap-2 rounded-[16px] bg-[var(--chip)] p-1.5">
+        <PanelInput
+          t={t}
+          field="origin"
+          label={t.destination ? 'Pickup' : 'Current location'}
+          value={t.origin}
+          disabled={!canEdit('origin')}
+        />
+        <PanelInput
+          t={t}
+          field="destination"
+          label="Delivery"
+          value={t.destination}
+          disabled={!canEdit('destination')}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <PanelInput
+            t={t}
+            field="eta_raw"
+            label="ETA"
+            value={t.eta_raw}
+            mono
+            disabled={!canEdit('eta_raw')}
+          />
+          <PanelInput
+            t={t}
+            field="total"
+            label="Total $"
+            value={t.total === null ? '' : String(t.total)}
+            mono
+            disabled={!canEdit('total')}
+          />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className="flex justify-between text-[11.5px] text-muted">
+          <span className="flex items-center gap-1.5">
+            Status <FieldState truck={t.truck_id} field="status" />
+          </span>
+          <span>{statusOk ? 'Press a letter' : 'Read-only'}</span>
+        </span>
+        <div className="grid grid-cols-2 gap-1.5" role="listbox" aria-label="Status">
+          {STATUSES.filter((s) => allowUpcoming || s.code !== UPCOMING).map((s) => {
+            const cur = t.status === s.code;
+            return (
+              <button
+                key={s.code}
+                role="option"
+                aria-selected={cur}
+                disabled={!statusOk}
+                onClick={() => void live.editCell(t.truck_id, 'status', s.code)}
+                className={`flex items-center gap-1.5 rounded-[17px] border p-[3px] text-left enabled:hover:bg-row-hover disabled:cursor-not-allowed ${
+                  cur ? 'border-accent bg-row-sel' : 'border-transparent'
+                }`}
+              >
+                <span className="mono grid size-5 flex-none place-items-center rounded-full bg-[var(--seg)] text-[10px] text-text-2">
+                  {s.hotkey.toUpperCase()}
+                </span>
+                <StatusPill code={s.code} label />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className="flex items-center gap-1.5 text-[11.5px] text-muted">
+          Notes <FieldState truck={t.truck_id} field="notes" />
+        </span>
+        <textarea
+          aria-label={`Notes ${t.truck_id}`}
+          value={draft ?? t.notes}
+          disabled={!canEdit('notes')}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft !== null && draft !== t.notes) void live.editCell(t.truck_id, 'notes', draft);
+            setDraft(null);
+          }}
+          placeholder="Add a note for the team"
+          className="min-h-[84px] resize-y rounded-[14px] border border-[var(--card-border)] bg-[var(--chip)] px-3 py-2.5 leading-[1.45] text-text outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent-ring)]"
+        />
+      </div>
+    </aside>
+  );
+}

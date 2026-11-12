@@ -13,7 +13,9 @@ async function login(page: Page, username: string) {
   await page.getByRole('button', { name: 'Sign in' }).click();
   // The CEO starts on the dashboard, everyone else on the board.
   await page.waitForURL((u) => u.pathname === '/board' || u.pathname === '/dashboard');
-  if (page.url().includes('/dashboard')) await page.goto('/board');
+  await expect(page.locator('main')).toBeVisible();
+  // These tests drive the spreadsheet grid ("Sheet view" of the board).
+  await page.goto('/board?view=sheet');
   await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
   await expect(page.locator('tr[data-truck]').first()).toBeVisible();
 }
@@ -187,6 +189,30 @@ test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO e
   }
 });
 
+test('Glass board: hero, cards, list; a hotkey in the truck panel changes the status', async ({
+  browser,
+}) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto('/');
+  await page.getByLabel('Username').fill('magnus');
+  await page.getByLabel('Password').fill(PW);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByTestId('glass-board')).toBeVisible();
+  await expect(page.getByTestId('hero')).toContainText('on the road');
+  await expect(page.getByTestId('waiting')).toContainText('Waiting for load');
+  await page.getByRole('tab', { name: 'Off duty' }).click();
+  await expect(page.locator('[data-testid="truck-list"] [data-truck]').first()).toBeVisible();
+  await page.getByRole('tab', { name: 'All', exact: true }).click();
+  // T001 is MAGNUS's truck: open it and press "i" (ENROUTE).
+  await page.locator('[data-testid="truck-list"] [data-truck="T001"]').click();
+  await expect(page.getByTestId('truck-panel')).toBeVisible();
+  await page.keyboard.press('i');
+  await expect(
+    page.locator('[data-testid="truck-list"] [data-truck="T001"] [data-status]'),
+  ).toHaveAttribute('data-status', 'ENROUTE');
+  await expect.poll(() => sheetCell(page, 'T001', 'F')).toBe('ENROUTE');
+});
+
 test('CEO starts on the dashboard; history and drivers pages; admin metrics', async ({
   browser,
 }) => {
@@ -209,7 +235,8 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
   await login(magnus, 'magnus');
   await expect(magnus.getByRole('link', { name: 'Dashboard' })).toHaveCount(0);
   await magnus.goto('/dashboard');
-  await expect(magnus.getByRole('heading', { name: 'Board' })).toBeVisible();
+  await expect(magnus.getByTestId('glass-board')).toBeVisible();
+  expect(new URL(magnus.url()).pathname).toBe('/board');
 
   const admin = await (await browser.newContext()).newPage();
   await login(admin, 'admin');
@@ -228,7 +255,7 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await page.getByLabel('New password', { exact: true }).fill('a-new-strong-password');
   await page.getByLabel('Repeat new password').fill('a-new-strong-password');
   await page.getByRole('button', { name: 'Save password' }).click();
-  await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
+  await expect(page.getByTestId('glass-board')).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.
   await page.context().clearCookies();
   // Any request now fails with AUTH-003: opening another page makes one for sure. (Never send
