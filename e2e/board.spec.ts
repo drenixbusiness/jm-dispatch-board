@@ -9,7 +9,7 @@ const PW = 'JmBoard-test-2026';
 async function login(page: Page, username: string) {
   await page.goto('/');
   await page.getByLabel('Username').fill(username);
-  await page.getByLabel('Password').fill(PW);
+  await page.getByLabel('Password', { exact: true }).fill(PW);
   await page.getByRole('button', { name: 'Sign in' }).click();
   // The CEO starts on the dashboard, everyone else on the board.
   await page.waitForURL((u) => u.pathname === '/board' || u.pathname === '/dashboard');
@@ -195,7 +195,7 @@ test('Glass board: hero, cards, list; a hotkey in the truck panel changes the st
   const page = await (await browser.newContext()).newPage();
   await page.goto('/');
   await page.getByLabel('Username').fill('magnus');
-  await page.getByLabel('Password').fill(PW);
+  await page.getByLabel('Password', { exact: true }).fill(PW);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('glass-board')).toBeVisible();
   await expect(page.getByTestId('hero')).toContainText('on the road');
@@ -219,7 +219,7 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
   const ceo = await (await browser.newContext()).newPage();
   await ceo.goto('/');
   await ceo.getByLabel('Username').fill('ceo');
-  await ceo.getByLabel('Password').fill(PW);
+  await ceo.getByLabel('Password', { exact: true }).fill(PW);
   await ceo.getByRole('button', { name: 'Sign in' }).click();
   await expect(ceo.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(ceo.locator('[data-tile="Trucks"]')).toContainText('55');
@@ -248,12 +248,12 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
 test('session expired page after logout elsewhere; forced password change', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Username').fill('newbie');
-  await page.getByLabel('Password').fill(PW);
+  await page.getByLabel('Password', { exact: true }).fill(PW);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('Please set a new password before you continue.')).toBeVisible();
-  await page.getByLabel('Current (temporary) password').fill(PW);
+  await page.getByLabel('Current (temporary) password', { exact: true }).fill(PW);
   await page.getByLabel('New password', { exact: true }).fill('a-new-strong-password');
-  await page.getByLabel('Repeat new password').fill('a-new-strong-password');
+  await page.getByLabel('Repeat new password', { exact: true }).fill('a-new-strong-password');
   await page.getByRole('button', { name: 'Save password' }).click();
   await expect(page.getByTestId('glass-board')).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.

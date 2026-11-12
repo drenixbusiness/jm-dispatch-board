@@ -8,8 +8,8 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@fontsource/geist": "5.3.0",
     "@fontsource/geist-mono": "^5.3.0",
-    "@fontsource/geist-sans": "^5.3.0",
     "@fontsource/pt-serif-caption": "^5.3.0",
     "@hookform/resolvers": "^5.9.2",
     "@jm/shared": "*",

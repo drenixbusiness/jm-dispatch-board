@@ -10,7 +10,7 @@ type AuthState =
 
 interface AuthCtx {
   state: AuthState;
-  login: (username: string, password: string) => Promise<MeResponse>;
+  login: (username: string, password: string, remember?: boolean) => Promise<MeResponse>;
   logout: () => Promise<void>;
   setMe: (me: MeResponse) => void;
 }
@@ -56,8 +56,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    async (username: string, password: string) => {
-      const me = await api<MeResponse>('POST', '/auth/login', { username, password });
+    async (username: string, password: string, remember = true) => {
+      const me = await api<MeResponse>('POST', '/auth/login', { username, password, remember });
       setMe(me);
       return me;
     },

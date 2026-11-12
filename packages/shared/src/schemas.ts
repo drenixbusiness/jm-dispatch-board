@@ -18,6 +18,8 @@ export const loginSchema = z
   .object({
     username: z.string().min(1).max(64),
     password: z.string().min(1).max(256),
+    /** "Keep me signed in on this computer". false: the cookie ends when the browser closes. */
+    remember: z.boolean().optional(),
   })
   .strict();
 

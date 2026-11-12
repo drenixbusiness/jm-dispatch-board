@@ -57,13 +57,14 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     },
   };
 
-  const setCookie = (reply: FastifyReply, token: string) =>
+  const setCookie = (reply: FastifyReply, token: string, remember = true) =>
     reply.setCookie(ctx.cfg.cookieName, token, {
       httpOnly: true,
       secure: ctx.cfg.secureCookies,
       sameSite: 'strict',
       path: '/',
-      maxAge: Math.floor(ABSOLUTE_MS / 1000),
+      // Not remembered: a browser-session cookie (the server-side limits still apply).
+      ...(remember ? { maxAge: Math.floor(ABSOLUTE_MS / 1000) } : {}),
     });
 
   // ------------------------------------------------------------- auth
@@ -108,7 +109,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
           'INSERT INTO logins(user_id, last_login_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET last_login_at = excluded.last_login_at',
         )
         .run(user.user_id, new Date().toISOString());
-      setCookie(reply, token);
+      setCookie(reply, token, body.remember !== false);
       ctx.log.pino.info(
         { action: 'auth.login', actor: user.username, request_id: req.id },
         'login ok',
