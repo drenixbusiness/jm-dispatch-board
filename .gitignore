@@ -17,3 +17,7 @@ playwright-report/
 
 test-results/
 playwright-report/
+
+# Service account keys downloaded from Google Cloud (never commit)
+jm-board.json
+*service-account*.json
