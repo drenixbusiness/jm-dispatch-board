@@ -13,6 +13,7 @@ export const FAKE_USERS: {
   must_change?: boolean;
 }[] = [
   { username: 'admin', display_name: 'Admin', role: 'admin' },
+  { username: 'owner', display_name: 'Owner (local check)', role: 'admin' },
   { username: 'ceo', display_name: 'CEO', role: 'ceo' },
   { username: 'magnus', display_name: 'Magnus', role: 'dispatch', dispatcher_id: 'D1' },
   { username: 'frank', display_name: 'Frank', role: 'dispatch', dispatcher_id: 'D2' },
