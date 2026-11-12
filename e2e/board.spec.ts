@@ -173,11 +173,16 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.
   await page.context().clearCookies();
-  // Any request now fails with AUTH-003; a background request may show the page first.
-  await cell(page, 'T009', 'notes')
-    .dblclick({ timeout: 3000 })
-    .catch(() => undefined);
-  await page.keyboard.type('x');
-  await page.keyboard.press('Enter');
+  // Any request now fails with AUTH-003. A background refetch may show the expired page before
+  // we edit; its "Sign in again" button has focus, so never send keys to the page blindly
+  // (a stray Enter would click it). Keys go only to the editor, and only if it opened.
+  try {
+    await cell(page, 'T009', 'notes').dblclick({ timeout: 3000 });
+    const editor = page.getByLabel('Notes', { exact: true });
+    await editor.fill('x', { timeout: 2000 });
+    await editor.press('Enter', { timeout: 2000 });
+  } catch {
+    // The expired page came first: that is what we check below.
+  }
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
 });
