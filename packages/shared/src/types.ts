@@ -1,3 +1,4 @@
+import type { GrossStats } from './domain/gross.js';
 import type { DayStatus, EventSource, Mode, Role, ShiftTeam } from './enums.js';
 import type { StatusGroup } from './statuses.js';
 
@@ -181,4 +182,21 @@ export interface SnapshotDay {
   taken_late: boolean;
   trucks: TruckRow[];
   groups: GroupHeader[];
+}
+
+export interface GrossWeekResponse {
+  week: string;
+  days: string[];
+  groups: { dispatcher_id: string | null; label: string }[];
+  trucks: {
+    truck_id: string;
+    driver: string;
+    unit: string;
+    dispatcher_id: string | null;
+    plan_reach: number | null;
+    total: number;
+  }[];
+  entries: GrossDaily[];
+  stats: GrossStats;
+  plan_reach: number;
 }

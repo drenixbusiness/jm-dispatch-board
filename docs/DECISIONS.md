@@ -42,3 +42,16 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - Reference data and users are written to the Sheet synchronously by admin actions (rare); only truck state and Gross go through the outbox.
 - Manual edits in Gross_Daily are not ingested (Gross is not editable by hand).
 - A typed formula/hyperlink in a Today text cell is accepted as plain text and rewritten as text (`stringValue`). Rich-text links without a formula are not detected (values API does not expose them).
+
+## Server (M3)
+
+- CSRF: every mutating `/api` request needs `Origin` equal to `APP_ORIGIN` (including login) and, when signed in, `X-CSRF` equal to the session's token. Failures answer `PERM-003` (no dedicated code in 6.7).
+- Zod shape errors map to the closest code: unknown field in `changes` -> PERM-001; `status` -> VAL-001; money/miles -> VAL-003; anything else -> VAL-002.
+- A too-short new password answers `AUTH-005` with a clear message (6.7 has no "too short" code).
+- Changing a password, creating/editing users, reference data and the mode are written to the Sheets synchronously; if Google is unavailable they fail with `SYS-002` and a clear message. Login never calls Sheets.
+- Alerts are acknowledged by admin/ceo (global ack). SYNC-001 and SYNC-002 resolve themselves when the condition clears.
+- Yesterday snapshot: checked every 20 s and after each read. Taken "late" (SYS-003) if more than 5 minutes after 00:00 Central or if a whole day was missed. On a fresh install the first day is only recorded (no snapshot).
+- Events rotation: at the first day change of a new month, `Events` is renamed `Events_YYYY-MM` and a new `Events` tab is created.
+- Gross tab is re-rendered from Gross_Daily at most once a minute when something changed. Statistics: see `packages/shared/src/domain/gross.ts` (active truck-day = amount > 0 or ENROUTE/LOAD_ISSUE/STUCK).
+- The Logs uploader keeps 5 budget slots free for the writer, buffers up to 5000 rows in SQLite when Google is down.
+- `JM_FAKE_SHEETS=1` (development/e2e only, refused in production) starts the server with a seeded in-memory fake and test-only `/__test/*` routes. Test users are in `apps/server/src/dev/fake-users.ts`.

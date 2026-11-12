@@ -1,0 +1,453 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import {
+  addDays,
+  businessDay,
+  can,
+  changePasswordSchema,
+  computeCounters,
+  createUserSchema,
+  dispatcherCreateSchema,
+  dispatcherPatchSchema,
+  driverCreateSchema,
+  driverPatchSchema,
+  grossPutSchema,
+  isoDay,
+  isValidDay,
+  loginSchema,
+  modeSchema,
+  mondayOf,
+  patchUserSchema,
+  settingPatchSchema,
+  shiftCreateSchema,
+  shiftPatchSchema,
+  statusPatchSchema,
+  truckCreateSchema,
+  truckPatchRefSchema,
+  truckPatchSchema,
+  type Action,
+  type BoardResponse,
+  type MeResponse,
+  type UserRecord,
+} from '@jm/shared';
+import { AppError } from '../core/service.js';
+import { verifyPassword } from '../auth/passwords.js';
+import { ABSOLUTE_MS } from '../auth/sessions.js';
+import type { AppContext } from './context.js';
+import { health, sendError } from './app.js';
+
+function need(req: FastifyRequest, action: Action): UserRecord {
+  const u = req.user;
+  if (!u) throw new AppError('AUTH-003');
+  if (!can(u.role, action)) throw new AppError('PERM-003');
+  return u;
+}
+
+export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+  const { state, sessions, lockout, engine, service, admin, alerts, bus } = ctx;
+  const mutLimit = {
+    rateLimit: {
+      max: ctx.cfg.mutatingPerMinute,
+      timeWindow: '1 minute',
+      keyGenerator: (req: FastifyRequest) => req.cookies[ctx.cfg.cookieName] ?? req.ip,
+    },
+  };
+
+  const setCookie = (reply: FastifyReply, token: string) =>
+    reply.setCookie(ctx.cfg.cookieName, token, {
+      httpOnly: true,
+      secure: ctx.cfg.secureCookies,
+      sameSite: 'strict',
+      path: '/',
+      maxAge: Math.floor(ABSOLUTE_MS / 1000),
+    });
+
+  // ------------------------------------------------------------- auth
+  app.post(
+    '/api/auth/login',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const body = loginSchema.parse(req.body);
+      const username = body.username.trim().toLowerCase();
+      if (lockout.isLocked(req.ip, username)) {
+        ctx.log.warn(
+          'AUTH-002',
+          'auth.login',
+          `Login (${username.slice(0, 32)}) amaldan keyin: juda ko'p urinish, 15 daqiqaga bloklandi.`,
+          {
+            request_id: req.id,
+            detail: { ip: req.ip },
+          },
+        );
+        return sendError(reply, req, 'AUTH-002');
+      }
+      const user = state.users.get(username);
+      const ok = await verifyPassword(user?.password_hash ?? null, body.password);
+      if (!user || !ok) {
+        lockout.fail(req.ip, username);
+        ctx.log.warn(
+          'AUTH-001',
+          'auth.login',
+          `Login (${username.slice(0, 32)}) amaldan keyin: login yoki parol noto'g'ri.`,
+          {
+            request_id: req.id,
+            detail: { ip: req.ip },
+          },
+        );
+        return sendError(reply, req, 'AUTH-001');
+      }
+      if (!user.active) return sendError(reply, req, 'AUTH-004');
+      lockout.success(req.ip, username);
+      const { token, csrf } = sessions.create(user.user_id);
+      ctx.db
+        .prepare(
+          'INSERT INTO logins(user_id, last_login_at) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET last_login_at = excluded.last_login_at',
+        )
+        .run(user.user_id, new Date().toISOString());
+      setCookie(reply, token);
+      ctx.log.pino.info(
+        { action: 'auth.login', actor: user.username, request_id: req.id },
+        'login ok',
+      );
+      const me: MeResponse = { user: admin.publicUser(user), csrf, mode: state.mode };
+      return reply.send(me);
+    },
+  );
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    if (req.sessionToken) sessions.revoke(req.sessionToken);
+    reply.clearCookie(ctx.cfg.cookieName, { path: '/' });
+    return reply.send({ ok: true });
+  });
+
+  app.post(
+    '/api/auth/change-password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const u = req.user as UserRecord;
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return sendError(reply, req, 'AUTH-005', {
+          message: 'Use at least 10 characters, different from the current password.',
+          field: 'new_password',
+        });
+      }
+      const updated = await admin.changeOwnPassword(
+        u.user_id,
+        parsed.data.current_password,
+        parsed.data.new_password,
+        req.sessionToken as string,
+      );
+      ctx.log.info('auth.change_password', `${u.username} parolini almashtirdi.`, {
+        actor: u.username,
+        request_id: req.id,
+        upload: true,
+      });
+      return reply.send({
+        user: admin.publicUser(updated),
+        csrf: req.session?.csrf,
+        mode: state.mode,
+      });
+    },
+  );
+
+  app.get('/api/auth/me', async (req, reply) => {
+    const u = req.user as UserRecord;
+    const me: MeResponse = {
+      user: admin.publicUser(u),
+      csrf: req.session?.csrf ?? '',
+      mode: state.mode,
+    };
+    return reply.send(me);
+  });
+
+  // ------------------------------------------------------------- board
+  app.get('/api/board', async (req, reply) => {
+    need(req, 'board.view');
+    const trucks = state.orderedRows();
+    const body: BoardResponse = {
+      day: businessDay(),
+      mode: state.mode,
+      trucks,
+      groups: state.groups(),
+      counters: computeCounters(trucks),
+      plan_reach: state.planReach(),
+      sync: engine.syncStatus(),
+      stream_id: bus.lastId,
+    };
+    return reply.send(body);
+  });
+
+  app.patch('/api/trucks/:id/state', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'truck.editWorking');
+    const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
+    const body = truckPatchSchema.parse(req.body);
+    const res = service.patchTruck(u, id, body, body.request_id);
+    return reply.status(res.status).send(res.body);
+  });
+
+  app.get('/api/yesterday', async (req, reply) => {
+    need(req, 'yesterday.view');
+    return reply.send(ctx.daily.lastSnapshot());
+  });
+
+  // ------------------------------------------------------------- SSE
+  let open = 0;
+  app.get('/api/stream', async (req, reply) => {
+    need(req, 'board.view');
+    if (open >= ctx.cfg.maxStreams)
+      return sendError(reply, req, 'SYS-002', { message: 'Too many open connections.' });
+    const lastHeader =
+      req.headers['last-event-id'] ?? (req.query as Record<string, string>).lastEventId;
+    const lastId = lastHeader !== undefined ? Number(lastHeader) : NaN;
+    const token = req.sessionToken as string;
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+      'x-request-id': req.id,
+    });
+    open++;
+    const send = (e: { id: number; type: string; data: unknown }) =>
+      res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e.data)}\n\n`);
+    res.write(`retry: 3000\n\n`);
+    if (Number.isFinite(lastId)) {
+      const missed = bus.since(lastId);
+      if (missed === null)
+        send({ id: bus.lastId, type: 'resync', data: { reason: 'too far behind' } });
+      else missed.forEach(send);
+    }
+    const unsub = bus.subscribe(send);
+    const beat = setInterval(() => {
+      if (!sessions.get(token)) {
+        send({ id: bus.lastId, type: 'resync', data: { reason: 'session' } });
+        close();
+        return;
+      }
+      res.write(`: ping\n\n`);
+    }, ctx.cfg.heartbeatMs);
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      open--;
+      clearInterval(beat);
+      unsub();
+      res.end();
+    };
+    req.raw.on('close', close);
+    res.on('error', close);
+  });
+
+  // ------------------------------------------------------------- gross
+  app.get('/api/gross', async (req, reply) => {
+    need(req, 'gross.view');
+    const { week } = z.object({ week: isoDay.optional() }).parse(req.query);
+    const monday = mondayOf(week && isValidDay(week) ? week : businessDay());
+    return reply.send(ctx.daily.grossWeek(monday, service.grossRange(monday, addDays(monday, 6))));
+  });
+
+  app.put('/api/gross/:day/:truckId', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'gross.edit');
+    const p = z.object({ day: isoDay, truckId: z.string().max(20) }).parse(req.params);
+    if (!isValidDay(p.day)) throw new AppError('VAL-002', { message: 'Invalid day.' });
+    const body = grossPutSchema.parse(req.body);
+    const res = service.putGross(u, p.day, p.truckId, body);
+    ctx.daily.grossDirty = true;
+    return reply.status(res.status).send(res.body);
+  });
+
+  // ------------------------------------------------------------- reference data
+  const kinds = z.enum(['trucks', 'drivers', 'dispatchers', 'shifts', 'statuses', 'settings']);
+  app.get('/api/ref/:kind', async (req, reply) => {
+    const { kind } = z.object({ kind: kinds }).parse(req.params);
+    // Dispatchers, shifts and statuses are needed by every board user (headers, dropdown).
+    if (!['dispatchers', 'shifts', 'statuses'].includes(kind)) need(req, 'ref.manage');
+    const r = state.ref;
+    const data =
+      kind === 'settings'
+        ? [...r.settings.entries()].map(([setting_key, setting_value]) => ({
+            setting_key,
+            setting_value,
+          }))
+        : r[kind];
+    return reply.send({ items: data });
+  });
+
+  app.post('/api/ref/:kind', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'ref.manage');
+    const { kind } = z.object({ kind: kinds }).parse(req.params);
+    let item: unknown;
+    if (kind === 'trucks') item = await admin.createTruck(u, truckCreateSchema.parse(req.body));
+    else if (kind === 'drivers')
+      item = await admin.createDriver(u, driverCreateSchema.parse(req.body));
+    else if (kind === 'dispatchers')
+      item = await admin.createDispatcher(u, dispatcherCreateSchema.parse(req.body));
+    else if (kind === 'shifts')
+      item = await admin.createShift(u, shiftCreateSchema.parse(req.body));
+    else if (kind === 'settings') {
+      const b = settingPatchSchema.parse(req.body);
+      await admin.patchSetting(u, b.setting_key, b.setting_value);
+      item = b;
+    } else
+      throw new AppError('PERM-003', {
+        message: 'Statuses are fixed; you can only change color or active.',
+      });
+    return reply.status(201).send({ item });
+  });
+
+  app.patch('/api/ref/:kind/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'ref.manage');
+    const { kind, id } = z.object({ kind: kinds, id: z.string().max(40) }).parse(req.params);
+    let item: unknown;
+    if (kind === 'trucks')
+      item = await admin.patchTruck(u, id, truckPatchRefSchema.parse(req.body));
+    else if (kind === 'drivers')
+      item = await admin.patchDriver(u, id, driverPatchSchema.parse(req.body));
+    else if (kind === 'dispatchers')
+      item = await admin.patchDispatcher(u, id, dispatcherPatchSchema.parse(req.body));
+    else if (kind === 'shifts')
+      item = await admin.patchShift(u, id, shiftPatchSchema.parse(req.body));
+    else if (kind === 'statuses')
+      item = await admin.patchStatus(u, id, statusPatchSchema.parse(req.body));
+    else {
+      const b = z
+        .object({ setting_value: z.string().max(500) })
+        .strict()
+        .parse(req.body);
+      await admin.patchSetting(u, id, b.setting_value);
+      item = { setting_key: id, setting_value: b.setting_value };
+    }
+    return reply.send({ item });
+  });
+
+  // ------------------------------------------------------------- admin
+  app.get('/api/admin/users', async (req, reply) => {
+    need(req, 'users.manage');
+    return reply.send({ items: admin.listUsers() });
+  });
+
+  app.post('/api/admin/users', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'users.manage');
+    const res = await admin.createUser(u, createUserSchema.parse(req.body));
+    return reply.status(201).send(res);
+  });
+
+  app.patch('/api/admin/users/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'users.manage');
+    const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
+    if (id === u.user_id && (req.body as Record<string, unknown>)?.active === false) {
+      throw new AppError('PERM-003', { message: "You can't disable your own account." });
+    }
+    return reply.send(await admin.patchUser(u, id, patchUserSchema.parse(req.body)));
+  });
+
+  app.post('/api/admin/mode', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'mode.switch');
+    const { mode } = modeSchema.parse(req.body);
+    await admin.setMode(u, mode);
+    return reply.send({ mode: state.mode });
+  });
+
+  app.get('/api/admin/sync', async (req, reply) => {
+    need(req, 'admin.details');
+    const counts = ctx.db.prepare('SELECT status, COUNT(*) n FROM outbox GROUP BY status').all();
+    const quarantined = ctx.db
+      .prepare(
+        `SELECT id, event_id, entity_id, field_name, last_error, created_at FROM outbox WHERE status = 'quarantined' ORDER BY id DESC LIMIT 50`,
+      )
+      .all();
+    return reply.send({
+      mode: state.mode,
+      mode_setting: state.modeSetting,
+      sync: engine.syncStatus(),
+      ready: engine.ready,
+      needs_rebuild: engine.needsRebuild,
+      rows_mapped: engine.rowMap.size,
+      budget_used: engine.budget.used(),
+      budget_max: engine.budget.max,
+      next_attempt_at: engine.nextAttemptAt ? new Date(engine.nextAttemptAt).toISOString() : null,
+      outbox: counts,
+      quarantined,
+      log_buffer: (ctx.db.prepare('SELECT COUNT(*) n FROM log_buffer').get() as { n: number }).n,
+      open_streams: bus.subscriberCount,
+    });
+  });
+
+  app.get('/api/admin/events', async (req, reply) => {
+    need(req, 'admin.details');
+    const q = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(500).default(100),
+        entity: z.string().max(40).optional(),
+      })
+      .parse(req.query);
+    const rows = (
+      q.entity
+        ? ctx.db
+            .prepare(
+              'SELECT payload_json, status FROM outbox WHERE entity_id = ? ORDER BY id DESC LIMIT ?',
+            )
+            .all(q.entity, q.limit)
+        : ctx.db
+            .prepare('SELECT payload_json, status FROM outbox ORDER BY id DESC LIMIT ?')
+            .all(q.limit)
+    ) as { payload_json: string; status: string }[];
+    return reply.send({
+      items: rows.map((r) => ({
+        ...(JSON.parse(r.payload_json) as { event: object }).event,
+        sync_status: r.status,
+      })),
+    });
+  });
+
+  app.get('/api/admin/logs', async (req, reply) => {
+    need(req, 'admin.details');
+    const q = z
+      .object({ lines: z.coerce.number().int().min(10).max(1000).default(200) })
+      .parse(req.query);
+    return reply.send({ lines: tailLogs(ctx.cfg.logDir, q.lines) });
+  });
+
+  // ------------------------------------------------------------- alerts
+  app.get('/api/alerts', async (req, reply) => {
+    const u = need(req, 'alerts.basic');
+    const details = can(u.role, 'admin.details');
+    return reply.send({ items: alerts.list({ withDetail: details, includeAcked: false }) });
+  });
+
+  app.post('/api/alerts/:id/ack', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'admin.details');
+    const { id } = z.object({ id: z.coerce.number().int().min(1) }).parse(req.params);
+    return reply.send({ ok: alerts.ack(id, u.username) });
+  });
+
+  app.get('/api/health', async (_req, reply) => reply.send(health(ctx)));
+}
+
+/** Last N lines of the newest log file, already redacted by pino. */
+function tailLogs(dir: string | null, n: number): string[] {
+  if (!dir || !existsSync(dir)) return [];
+  const files = readdirSync(dir)
+    .filter((f) => f.startsWith('jm-board'))
+    .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
+    .sort((a, b) => b.t - a.t);
+  if (!files[0]) return [];
+  // Read only the last 256 KB (RAM budget).
+  const file = join(dir, files[0].f);
+  const size = statSync(file).size;
+  const len = Math.min(size, 256 * 1024);
+  const buf = Buffer.alloc(len);
+  const fd = openSync(file, 'r');
+  try {
+    readSync(fd, buf, 0, len, size - len);
+  } finally {
+    closeSync(fd);
+  }
+  return buf.toString('utf8').split('\n').filter(Boolean).slice(-n);
+}

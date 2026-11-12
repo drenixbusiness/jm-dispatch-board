@@ -27,9 +27,9 @@ import type { TodayCol } from '../sheets/layout.js';
 export class AppError extends Error {
   constructor(
     readonly code: ErrorCode,
-    readonly extra: { max?: number; field?: string; current?: unknown } = {},
+    readonly extra: { max?: number; field?: string; current?: unknown; message?: string } = {},
   ) {
-    super(uiText(code, { max: extra.max }));
+    super(extra.message ?? uiText(code, { max: extra.max }));
   }
   get http(): number {
     return ERRORS[this.code].http ?? 500;

@@ -1,0 +1,583 @@
+/**
+ * Time-based jobs:
+ * - Day change at 00:00 Central: Yesterday snapshot (SQLite first, then Snapshots tab +
+ *   Yesterday tab), Today rebuild (Date cell), monthly Events rotation.
+ *   If the server was down at midnight the snapshot is taken at startup with taken_late=true (SYS-003).
+ * - Gross tab render (weekly view from Gross_Daily), debounced.
+ * - Logs uploader: WARN/ERROR + startup/shutdown/mode lines to Logs_YYYY-MM, within the budget.
+ */
+import {
+  addDays,
+  businessDay,
+  formatDayUS,
+  formatMoney,
+  formatPhone,
+  grossStats,
+  mondayOf,
+  parseDay,
+  zonedToUtc,
+  planReach,
+  truckWeekTotal,
+  weekDays,
+  type GrossDaily,
+  type GroupHeader,
+  type SnapshotDay,
+  type TruckRow,
+} from '@jm/shared';
+import { getMeta, setMeta } from '../db.js';
+import { BoardState } from '../core/state.js';
+import type { CellValue, Schema$CellData, Schema$Request } from '../sheets/client.js';
+import { withTimeout } from '../sheets/client.js';
+import {
+  eventsArchiveName,
+  HEADERS,
+  q,
+  TABS,
+  TODAY_COLS,
+  TODAY_HEADER_LABELS,
+} from '../sheets/layout.js';
+import type { SyncEngine } from './engine.js';
+
+const LATE_AFTER_MS = 5 * 60_000;
+
+function cd(v: CellValue | null | undefined): Schema$CellData {
+  if (v === null || v === undefined || v === '') return {};
+  if (typeof v === 'number') return { userEnteredValue: { numberValue: v } };
+  return { userEnteredValue: { stringValue: String(v) } };
+}
+
+export class DailyJobs {
+  grossDirty = true;
+  private lastGrossRender = 0;
+  private logTabs: Set<string> | null = null;
+
+  constructor(
+    private readonly engine: SyncEngine,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  private get db() {
+    return this.engine.db;
+  }
+
+  // ---------------------------------------------------------------- snapshot
+
+  /** Returns the snapshot taken now, if any. Safe to call often. */
+  checkDayChange(): SnapshotDay | null {
+    const now = this.now();
+    const today = businessDay(now);
+    const last = getMeta(this.db, 'current_day');
+    if (last === null) {
+      setMeta(this.db, 'current_day', today);
+      return null;
+    }
+    if (last >= today) return null;
+    const snapDay = addDays(today, -1);
+    const p = parseDay(today);
+    const startOfToday = zonedToUtc(p.year, p.month, p.day, 0, 0);
+    const late = now.getTime() - startOfToday.getTime() > LATE_AFTER_MS || last < snapDay;
+    const snap = this.takeSnapshot(snapDay, late);
+    setMeta(this.db, 'current_day', today);
+    if (last.slice(0, 7) !== today.slice(0, 7)) setMeta(this.db, 'rotate_events', last.slice(0, 7));
+    if (late) {
+      this.engine.alerts.raise(
+        'SYS-003',
+        `snapshot for ${snapDay} taken at ${now.toISOString()}`,
+        `SYS-003:${snapDay}`,
+      );
+      this.engine.log.warn(
+        'SYS-003',
+        'snapshot',
+        `${snapDay} kuni uchun Yesterday snapshot kech olindi (server 00:00 Central da ishlamagan). Ma'lumot ishga tushgandagi holatdan olindi.`,
+        { upload: true },
+      );
+    } else {
+      this.engine.log.info(
+        'snapshot',
+        `${snapDay} kuni uchun Yesterday snapshot olindi (${snap.trucks.length} ta mashina).`,
+        {
+          upload: true,
+        },
+      );
+    }
+    this.engine.needsRebuild = true; // Date cell on Today
+    this.grossDirty = true;
+    return snap;
+  }
+
+  takeSnapshot(day: string, late: boolean): SnapshotDay {
+    const st = this.engine.state;
+    const trucks = st.orderedRows().map((r) => ({ ...r }));
+    const groups = st.groups();
+    this.db
+      .prepare(
+        `INSERT INTO snapshots(snap_day, taken_at, taken_late, rows_json, groups_json) VALUES(?,?,?,?,?)
+         ON CONFLICT(snap_day) DO UPDATE SET taken_at=excluded.taken_at, taken_late=excluded.taken_late,
+         rows_json=excluded.rows_json, groups_json=excluded.groups_json`,
+      )
+      .run(
+        day,
+        this.now().toISOString(),
+        late ? 1 : 0,
+        JSON.stringify(trucks),
+        JSON.stringify(groups),
+      );
+    setMeta(this.db, 'snapshot_sheet_pending', day);
+    return { day, taken_late: late, trucks, groups };
+  }
+
+  lastSnapshot(): SnapshotDay | null {
+    const r = this.db
+      .prepare(
+        'SELECT snap_day, taken_late, rows_json, groups_json FROM snapshots ORDER BY snap_day DESC LIMIT 1',
+      )
+      .get() as
+      { snap_day: string; taken_late: number; rows_json: string; groups_json: string } | undefined;
+    if (!r) return null;
+    return {
+      day: r.snap_day,
+      taken_late: r.taken_late === 1,
+      trucks: JSON.parse(r.rows_json) as TruckRow[],
+      groups: JSON.parse(r.groups_json) as GroupHeader[],
+    };
+  }
+
+  /** Write a pending snapshot to the Snapshots and Yesterday tabs. */
+  async syncSnapshotToSheet(): Promise<boolean> {
+    const day = getMeta(this.db, 'snapshot_sheet_pending');
+    if (!day || !this.engine.writerEnabled()) return false;
+    const snap = this.db
+      .prepare(
+        'SELECT snap_day, taken_late, rows_json, groups_json FROM snapshots WHERE snap_day = ?',
+      )
+      .get(day) as
+      { snap_day: string; taken_late: number; rows_json: string; groups_json: string } | undefined;
+    if (!snap) {
+      setMeta(this.db, 'snapshot_sheet_pending', '');
+      return false;
+    }
+    const rows = JSON.parse(snap.rows_json) as TruckRow[];
+    const groups = JSON.parse(snap.groups_json) as GroupHeader[];
+    return this.engine.lock.run(async () => {
+      if (!this.engine.budget.tryTake(2)) return false;
+      if (this.engine.sheetIds.size === 0) await this.engine.loadSheetIds();
+      const ys = this.engine.sheetIds.get(TABS.yesterday);
+      const ss = this.engine.sheetIds.get(TABS.snapshots);
+      if (ys === undefined || ss === undefined) return false;
+      const grid = this.yesterdayGrid(snap.snap_day, rows, groups, snap.taken_late === 1);
+      const requests: Schema$Request[] = [
+        {
+          appendCells: {
+            sheetId: ss,
+            rows: rows.map((r) => ({
+              values: [
+                snap.snap_day,
+                r.truck_id,
+                r.status,
+                JSON.stringify(r),
+                snap.taken_late ? 'TRUE' : 'FALSE',
+              ].map(cd),
+            })),
+            fields: 'userEnteredValue',
+          },
+        },
+        {
+          updateCells: {
+            range: {
+              sheetId: ys,
+              startRowIndex: 0,
+              endRowIndex: 400,
+              startColumnIndex: 0,
+              endColumnIndex: TODAY_COLS.dispatch + 1,
+            },
+            rows: grid.map((r) => ({ values: r.map(cd) })),
+            fields: 'userEnteredValue',
+          },
+        },
+      ];
+      try {
+        await withTimeout(
+          this.engine.client.spreadsheets.batchUpdate({
+            spreadsheetId: this.engine.ids.board,
+            requestBody: { requests },
+          }),
+          30_000,
+          'snapshot',
+        );
+      } catch (err) {
+        this.engine.log.warn(
+          'SYNC-003',
+          'snapshot',
+          `${day} snapshotini Sheetga yozish amaldan keyin xato: keyinroq qayta uriniladi.`,
+          {
+            detail: err,
+          },
+        );
+        return false;
+      }
+      setMeta(this.db, 'snapshot_sheet_pending', '');
+      return true;
+    });
+  }
+
+  yesterdayGrid(
+    day: string,
+    rows: TruckRow[],
+    groups: GroupHeader[],
+    late: boolean,
+  ): (CellValue | null)[][] {
+    const st = this.engine.state;
+    const w = TODAY_COLS.dispatch + 1;
+    const blank = () => Array<CellValue | null>(w).fill(null);
+    const r1 = blank();
+    r1[1] = st.setting('company_name');
+    const r2 = blank();
+    r2[1] = 'Date';
+    r2[2] = formatDayUS(day);
+    if (late) r2[4] = 'Snapshot taken late';
+    const grid = [r1, r2, blank(), TODAY_HEADER_LABELS.slice(0, w)];
+    const known = new Set(groups.map((g) => g.dispatcher_id));
+    const line = (r: TruckRow) => {
+      const x = blank();
+      x[0] = r.truck_id;
+      x[1] = r.driver;
+      x[2] = r.unit;
+      x[3] = r.eq;
+      x[4] = formatPhone(r.phone);
+      x[5] = r.status;
+      x[6] = r.load;
+      x[7] = r.eta_raw;
+      x[8] = r.origin;
+      x[9] = r.destination;
+      x[10] = r.total;
+      x[11] = planReach(r.total, st.planReach());
+      x[12] = r.notes;
+      x[13] = groups.find((g) => g.dispatcher_id === r.dispatcher_id)?.sort_order ?? null;
+      return x;
+    };
+    for (const g of groups) {
+      const h = blank();
+      h[1] = `Main Disp: ${g.main_disp}   Main Upd: ${g.main_upd}   Afterhours: ${g.afterhours}`;
+      grid.push(h);
+      for (const r of rows)
+        if (r.dispatcher_id === g.dispatcher_id && !BoardState.inUpcoming(r, known))
+          grid.push(line(r));
+    }
+    const up = blank();
+    up[1] = 'UPCOMING';
+    grid.push(up);
+    for (const r of rows) if (BoardState.inUpcoming(r, known)) grid.push(line(r));
+    return grid;
+  }
+
+  // ---------------------------------------------------------------- events rotation
+
+  /** At a month change: rename Events -> Events_YYYY-MM and start a new Events tab. */
+  async rotateEventsIfNeeded(): Promise<boolean> {
+    const month = getMeta(this.db, 'rotate_events');
+    if (!month || !this.engine.writerEnabled()) return false;
+    return this.engine.lock.run(async () => {
+      if (!this.engine.budget.tryTake(2)) return false;
+      try {
+        await this.engine.loadSheetIds();
+        const ev = this.engine.sheetIds.get(TABS.events);
+        const archive = eventsArchiveName(month);
+        if (ev === undefined || this.engine.sheetIds.has(archive)) {
+          setMeta(this.db, 'rotate_events', '');
+          return false;
+        }
+        await withTimeout(
+          this.engine.client.spreadsheets.batchUpdate({
+            spreadsheetId: this.engine.ids.board,
+            requestBody: {
+              requests: [
+                {
+                  updateSheetProperties: {
+                    properties: { sheetId: ev, title: archive },
+                    fields: 'title',
+                  },
+                },
+                {
+                  addSheet: {
+                    properties: {
+                      title: TABS.events,
+                      hidden: true,
+                      gridProperties: { frozenRowCount: 1 },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+          30_000,
+          'rotate events',
+        );
+        await this.engine.loadSheetIds();
+        const newId = this.engine.sheetIds.get(TABS.events) as number;
+        await withTimeout(
+          this.engine.client.spreadsheets.batchUpdate({
+            spreadsheetId: this.engine.ids.board,
+            requestBody: {
+              requests: [
+                {
+                  updateCells: {
+                    start: { sheetId: newId, rowIndex: 0, columnIndex: 0 },
+                    rows: [{ values: HEADERS.Events.map((h) => cd(h)) }],
+                    fields: 'userEnteredValue',
+                  },
+                },
+              ],
+            },
+          }),
+          30_000,
+          'events header',
+        );
+        this.engine.eventsRowEstimate = 1;
+        setMeta(this.db, 'events_rows', '1');
+        setMeta(this.db, 'rotate_events', '');
+        this.engine.log.info(
+          'events.rotate',
+          `Events varag'i ${archive} deb nomlandi, yangi Events varag'i ochildi.`,
+          { upload: true },
+        );
+        return true;
+      } catch (err) {
+        this.engine.log.warn(
+          'SYNC-003',
+          'events.rotate',
+          "Events varag'ini oylik almashtirish amaldan keyin xato: keyinroq qayta uriniladi.",
+          {
+            detail: err,
+          },
+        );
+        return false;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- gross
+
+  grossWeek(monday: string, entries: GrossDaily[]) {
+    const st = this.engine.state;
+    const days = weekDays(monday);
+    const plan = st.planReach();
+    const groups = [
+      ...st
+        .groups()
+        .map((g) => ({ dispatcher_id: g.dispatcher_id as string | null, label: g.label })),
+      { dispatcher_id: null, label: 'UPCOMING' },
+    ];
+    const known = new Set(st.ref.dispatchers.map((d) => d.dispatcher_id));
+    const trucks = st.orderedRows().map((r) => {
+      const total = truckWeekTotal(entries, r.truck_id);
+      return {
+        truck_id: r.truck_id,
+        driver: r.driver,
+        unit: r.unit,
+        dispatcher_id: BoardState.inUpcoming(r, known) ? null : r.dispatcher_id,
+        total,
+        plan_reach: total > 0 ? planReach(total, plan) : null,
+      };
+    });
+    return {
+      week: monday,
+      days,
+      groups,
+      trucks,
+      entries,
+      stats: grossStats(entries),
+      plan_reach: plan,
+    };
+  }
+
+  /** Render the Gross tab for the current week, at most once a minute. */
+  async renderGrossIfDirty(
+    entriesFor: (from: string, to: string) => GrossDaily[],
+  ): Promise<boolean> {
+    if (!this.grossDirty || !this.engine.writerEnabled()) return false;
+    if (this.now().getTime() - this.lastGrossRender < 60_000) return false;
+    const monday = mondayOf(businessDay(this.now()));
+    const wk = this.grossWeek(monday, entriesFor(monday, addDays(monday, 6)));
+    const grid: (CellValue | null)[][] = [];
+    const W = 13;
+    const blank = () => Array<CellValue | null>(W + 3).fill(null);
+    const t = blank();
+    t[0] = 'Gross';
+    t[1] = `${formatDayUS(wk.days[0] as string)} - ${formatDayUS(wk.days[6] as string)}`;
+    grid.push(t);
+    const head = blank();
+    head[0] = 'Driver Name';
+    head[1] = 'Truck #';
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    wk.days.forEach((d, i) => (head[2 + i] = `${names[i]} ${d.slice(5).replace('-', '/')}`));
+    head[9] = 'Total';
+    head[10] = 'Plan Reach';
+    grid.push(head);
+    const byKey = new Map(wk.entries.map((e) => [`${e.work_day}|${e.truck_id}`, e]));
+    for (const g of wk.groups) {
+      const trucks = wk.trucks.filter((x) => x.dispatcher_id === g.dispatcher_id);
+      if (trucks.length === 0) continue;
+      const gr = blank();
+      gr[0] = g.label;
+      grid.push(gr);
+      for (const tr of trucks) {
+        const a = blank();
+        const m = blank();
+        const l = blank();
+        a[0] = tr.driver;
+        a[1] = tr.unit;
+        wk.days.forEach((d, i) => {
+          const e = byKey.get(`${d}|${tr.truck_id}`);
+          a[2 + i] = e?.amount ?? null;
+          m[2 + i] = e?.miles ?? e?.day_status ?? null;
+          l[2 + i] = e?.load_ref || null;
+        });
+        a[9] = tr.total || null;
+        a[10] = tr.plan_reach;
+        grid.push(a, m, l);
+      }
+    }
+    // Statistics block (columns M..N), never #DIV/0!: empty when not computable.
+    const s = wk.stats;
+    const stats: [string, CellValue | null][] = [
+      ['Avg active trks', s.avg_active],
+      ['Total miles', s.total_miles || null],
+      [
+        'Gross per active trks',
+        s.gross_per_active === null ? null : formatMoney(s.gross_per_active),
+      ],
+      ['RPM', s.rpm],
+      ['No loads', s.no_load],
+      ['home', s.home],
+      ['Shop', s.shop],
+      ['Stuck', s.stuck],
+      ['Load issue', s.load_issue],
+      ['Enroute', s.enroute],
+      ['Vacation', s.vacation],
+      ['Rest', s.rest],
+    ];
+    stats.forEach(([k, v], i) => {
+      while (grid.length <= i + 1) grid.push(blank());
+      const row = grid[i + 1] as (CellValue | null)[];
+      row[12] = k;
+      row[13] = v;
+    });
+    const ok = await this.engine.lock.run(async () => {
+      if (!this.engine.budget.tryTake(5)) return false;
+      if (this.engine.sheetIds.size === 0) await this.engine.loadSheetIds();
+      const gs = this.engine.sheetIds.get(TABS.gross);
+      if (gs === undefined) return false;
+      try {
+        await withTimeout(
+          this.engine.client.spreadsheets.batchUpdate({
+            spreadsheetId: this.engine.ids.board,
+            requestBody: {
+              requests: [
+                {
+                  updateCells: {
+                    range: {
+                      sheetId: gs,
+                      startRowIndex: 0,
+                      endRowIndex: 500,
+                      startColumnIndex: 0,
+                      endColumnIndex: W + 3,
+                    },
+                    rows: grid.map((r) => ({ values: r.map(cd) })),
+                    fields: 'userEnteredValue',
+                  },
+                },
+              ],
+            },
+          }),
+          30_000,
+          'render gross',
+        );
+        return true;
+      } catch (err) {
+        this.engine.log.warn(
+          'SYNC-003',
+          'gross.render',
+          "Gross varag'ini yangilash amaldan keyin xato: keyinroq qayta uriniladi.",
+          {
+            detail: err,
+          },
+        );
+        return false;
+      }
+    });
+    if (ok) {
+      this.grossDirty = false;
+      this.lastGrossRender = this.now().getTime();
+    }
+    return ok;
+  }
+
+  // ---------------------------------------------------------------- logs uploader
+
+  async uploadLogs(): Promise<number> {
+    const rows = this.db
+      .prepare('SELECT id, tab, row_json FROM log_buffer ORDER BY id LIMIT 200')
+      .all() as {
+      id: number;
+      tab: string;
+      row_json: string;
+    }[];
+    if (rows.length === 0 || this.engine.state.degraded) return 0;
+    const client = this.engine.client;
+    const id = this.engine.ids.logs;
+    const byTab = new Map<string, typeof rows>();
+    for (const r of rows) byTab.set(r.tab, [...(byTab.get(r.tab) ?? []), r]);
+    let uploaded = 0;
+    for (const [tab, list] of byTab) {
+      try {
+        if (!this.logTabs) {
+          const meta = await withTimeout(
+            client.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties' }),
+            30_000,
+            'logs meta',
+          );
+          this.logTabs = new Set((meta.data.sheets ?? []).map((s) => s.properties?.title ?? ''));
+        }
+        if (!this.logTabs.has(tab)) {
+          if (!this.engine.budget.tryTake(5)) return uploaded;
+          await withTimeout(
+            client.spreadsheets.batchUpdate({
+              spreadsheetId: id,
+              requestBody: {
+                requests: [
+                  {
+                    addSheet: { properties: { title: tab, gridProperties: { frozenRowCount: 1 } } },
+                  },
+                ],
+              },
+            }),
+            30_000,
+            'logs tab',
+          );
+          this.logTabs.add(tab);
+          list.unshift({ id: -1, tab, row_json: JSON.stringify(HEADERS.Logs) });
+        }
+        if (!this.engine.budget.tryTake(5)) return uploaded;
+        await withTimeout(
+          client.spreadsheets.values.append({
+            spreadsheetId: id,
+            range: `${q(tab)}!A1`,
+            valueInputOption: 'RAW',
+            insertDataOption: 'INSERT_ROWS',
+            requestBody: { values: list.map((r) => JSON.parse(r.row_json) as CellValue[]) },
+          }),
+          30_000,
+          'logs append',
+        );
+        const del = this.db.prepare('DELETE FROM log_buffer WHERE id = ?');
+        this.db.transaction(() => list.forEach((r) => r.id > 0 && del.run(r.id)))();
+        uploaded += list.filter((r) => r.id > 0).length;
+      } catch {
+        // Google is down or the budget is used: keep buffering. Never log here (loop).
+        this.logTabs = null;
+        return uploaded;
+      }
+    }
+    return uploaded;
+  }
+}
