@@ -242,6 +242,7 @@ export function health(ctx: AppContext) {
     last_read_at: s.last_read_at,
     last_write_at: s.last_write_at,
     outbox_pending: s.pending,
+    rss_mb: Math.round(process.memoryUsage().rss / 1048576),
     sync: s.state,
   };
 }

@@ -1,0 +1,177 @@
+/**
+ * End-to-end tests against the real server running on the in-memory fake Sheets
+ * (tools/dev/fake-server.mjs). Users and password are the fake-mode test users.
+ */
+import { expect, test, type Page } from '@playwright/test';
+
+const PW = 'JmBoard-test-2026';
+
+async function login(page: Page, username: string) {
+  await page.goto('/');
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill(PW);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
+  await expect(page.locator('tr[data-truck]').first()).toBeVisible();
+}
+
+const cell = (page: Page, truck: string, col: string) =>
+  page.locator(`[data-testid="board-grid"] tr[data-truck="${truck}"] [data-col="${col}"]`);
+
+async function sheetCell(page: Page, truck: string, colLetter: string): Promise<unknown> {
+  await page.request.post('/__test/flush');
+  const col = (await (
+    await page.request.get(`/__test/cell?range=${encodeURIComponent("'Today'!A1:A400")}`)
+  ).json()) as {
+    values: string[][];
+  };
+  const row = col.values.findIndex((r) => r[0] === truck) + 1;
+  const v = (await (
+    await page.request.get(`/__test/cell?range=${encodeURIComponent(`'Today'!${colLetter}${row}`)}`)
+  ).json()) as {
+    values: unknown[][];
+  };
+  return v.values[0]?.[0];
+}
+
+test('login, change a status with a hotkey, it reaches the Sheet', async ({ page }) => {
+  await login(page, 'magnus');
+  const status = cell(page, 'T001', 'status');
+  await status.click();
+  await expect(page.getByRole('listbox', { name: 'Status' })).toBeVisible();
+  await page.keyboard.press('k'); // NO ANSWER
+  await expect(status).toContainText('NO ANSWER');
+  await expect(status.getByLabel('saved')).toBeVisible();
+  await expect.poll(() => sheetCell(page, 'T001', 'F')).toBe('NO ANSWER');
+});
+
+test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
+  await login(page, 'magnus');
+  await cell(page, 'T008', 'load').click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('LD-777');
+  await page.keyboard.press('Enter');
+  await expect(cell(page, 'T008', 'load')).toContainText('LD-777');
+  await page.keyboard.press('ArrowRight'); // ETA
+  await page.keyboard.type('06 5 PM eta');
+  await page.keyboard.press('Enter');
+  await expect(cell(page, 'T008', 'eta_raw')).toContainText('06 5 PM eta');
+  await expect.poll(() => sheetCell(page, 'T008', 'G')).toBe('LD-777');
+});
+
+test('optimistic update, then rollback with the error code on failure', async ({ page }) => {
+  await login(page, 'dave');
+  const total = cell(page, 'T002', 'total');
+  const before = (await total.textContent()) ?? '';
+  await total.dblclick();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('12.345');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: 'VAL-003' })).toBeVisible();
+  await expect(total).toHaveText(before);
+});
+
+test('conflict between two browsers: VER-001 toast, latest data loaded', async ({ browser }) => {
+  const a = await (await browser.newContext()).newPage();
+  const b = await (await browser.newContext()).newPage();
+  await login(a, 'admin');
+  // B does not receive live updates, so it edits from a stale version.
+  await b.route('**/api/stream**', (r) => r.abort());
+  await login(b, 'dave');
+  await cell(a, 'T003', 'notes').dblclick();
+  await a.keyboard.type('from A');
+  await a.keyboard.press('Enter');
+  await expect(cell(a, 'T003', 'notes')).toContainText('from A');
+  await cell(b, 'T003', 'notes').dblclick();
+  await b.keyboard.type('from B');
+  await b.keyboard.press('Enter');
+  await expect(b.getByText('Someone just changed this truck. Latest data loaded.')).toBeVisible();
+  await expect(cell(b, 'T003', 'notes')).toContainText('from A');
+});
+
+test('remote change appears live with a dot and tooltip', async ({ browser }) => {
+  const a = await (await browser.newContext()).newPage();
+  const b = await (await browser.newContext()).newPage();
+  await login(a, 'admin');
+  await login(b, 'dave');
+  await cell(a, 'T004', 'origin').dblclick();
+  await a.keyboard.type('Gary, IN');
+  await a.keyboard.press('Enter');
+  await expect(cell(b, 'T004', 'origin')).toContainText('Gary, IN');
+  await expect(b.locator('tr[data-truck="T004"] [aria-label="Changed by admin"]')).toBeVisible();
+});
+
+test('read-only by role: a dispatch user cannot edit another group', async ({ page }) => {
+  await login(page, 'magnus');
+  await expect(page.getByText('Read-only').first()).toBeVisible();
+  const other = cell(page, 'T002', 'load'); // FRANK's group
+  await other.dblclick();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Load', { exact: true })).toHaveCount(0);
+  await expect(other).toHaveAttribute('aria-readonly', 'true');
+});
+
+test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async ({ browser }) => {
+  const admin = await (await browser.newContext()).newPage();
+  const user = await (await browser.newContext()).newPage();
+  await login(admin, 'admin');
+  await login(user, 'dave');
+  await admin.getByRole('link', { name: 'Admin' }).click();
+  await admin.getByRole('tab', { name: 'Mode' }).click();
+  await admin.getByRole('button', { name: 'Switch to SHEET mode' }).click();
+  await admin.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect(admin.getByTestId('mode-value')).toHaveText('SHEET');
+  await expect(user.getByTestId('sheet-banner')).toBeVisible();
+  await expect(cell(user, 'T005', 'load')).toHaveAttribute('aria-readonly', 'true');
+  // A person edits the Sheet; the board ingests it.
+  await user.request.post('/__test/today', {
+    data: { truck_id: 'T005', col: 'G', value: 'typed in sheet' },
+  });
+  await user.request.post('/__test/read');
+  await expect(cell(user, 'T005', 'load')).toContainText('typed in sheet');
+  await admin.getByRole('button', { name: 'Back to NORMAL' }).click();
+  await admin.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect(user.getByTestId('sheet-banner')).toHaveCount(0);
+});
+
+test('Gross: every role can edit amount, miles and load number', async ({ browser }) => {
+  for (const [i, u] of ['magnus', 'dave', 'avazbek', 'admin', 'ceo'].entries()) {
+    const page = await (await browser.newContext()).newPage();
+    await login(page, u);
+    await page.getByRole('link', { name: 'Gross' }).click();
+    await expect(page.getByTestId('gross-table')).toBeVisible();
+    const day = await page.locator('th').nth(2).textContent();
+    expect(day).toMatch(/^Mon/);
+    const amount = page.locator('input[aria-label^="Amount T006"]').first();
+    await amount.fill(String(1000 + i));
+    await amount.press('Enter');
+    const load = page.locator('input[aria-label^="Load T006"]').first();
+    await load.fill(`LD-${u}`);
+    await load.press('Enter');
+    await expect
+      .poll(async () =>
+        (await page.request.get('/api/gross')).json().then((w) => JSON.stringify(w.entries)),
+      )
+      .toContain(`LD-${u}`);
+  }
+});
+
+test('session expired page after logout elsewhere; forced password change', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Username').fill('newbie');
+  await page.getByLabel('Password').fill(PW);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText('Please set a new password before you continue.')).toBeVisible();
+  await page.getByLabel('Current (temporary) password').fill(PW);
+  await page.getByLabel('New password', { exact: true }).fill('a-new-strong-password');
+  await page.getByLabel('Repeat new password').fill('a-new-strong-password');
+  await page.getByRole('button', { name: 'Save password' }).click();
+  await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
+  // Cookie removed (as when the session expires): the next request shows the expired page.
+  await page.context().clearCookies();
+  await cell(page, 'T009', 'notes').dblclick();
+  await page.keyboard.type('x');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
+});

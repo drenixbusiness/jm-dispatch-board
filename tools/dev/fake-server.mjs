@@ -1,7 +1,7 @@
 // Starts the server with the in-memory fake Sheets (development and e2e only).
 // Usage: node tools/dev/fake-server.mjs [port]
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,12 +19,14 @@ const env = {
   SHEET_USERS_ID: 'fake-users-000001',
   SHEET_LOGS_ID: 'fake-logs-0000001',
   ADMIN_EMAIL: 'owner@example.com',
-  JM_MUTATING_PER_MINUTE: '5000',
+  JM_MUTATING_PER_MINUTE: process.env.JM_MUTATING_PER_MINUTE ?? '5000',
 };
-const child = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/main.ts'], {
-  env,
-  stdio: 'inherit',
-});
+// JM_DIST=1 runs the production bundle (npm run build first) with the production heap limit.
+const args =
+  process.env.JM_DIST === '1' && existsSync('apps/server/dist/main.js')
+    ? ['--max-old-space-size=256', 'apps/server/dist/main.js']
+    : ['--import', 'tsx', 'apps/server/src/main.ts'];
+const child = spawn(process.execPath, args, { env, stdio: 'inherit' });
 const stop = () => child.kill('SIGTERM');
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
