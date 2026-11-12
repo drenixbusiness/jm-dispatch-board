@@ -3,8 +3,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeCounters } from '@jm/shared';
 import { FakeSheets } from '../apps/server/src/sheets/fake.js';
-import { BOARD_TAB_ORDER } from '../apps/server/src/sheets/layout.js';
-import { setupBoard, setupLogs, setupUsers } from '../apps/server/src/setup/setup.js';
+import { BOARD_TAB_ORDER, HEADERS } from '../apps/server/src/sheets/layout.js';
+import {
+  isOlderHeader,
+  setupBoard,
+  setupLogs,
+  setupUsers,
+} from '../apps/server/src/setup/setup.js';
 import { verifyPassword } from '../apps/server/src/auth/passwords.js';
 import { parseOriginalSheet } from './migrate/parse.js';
 import { migrate } from './migrate/core.js';
@@ -128,6 +133,46 @@ describe('setup-sheets', () => {
     await setupLogs(fake, L, { ...OPTS, now: new Date('2026-11-12T12:00:00Z') }, out);
     expect(fake.peek(U, "'Users'!A1:J1")[0]?.[3]).toBe('password_hash');
     expect(fake.tabTitles(L)).toContain('Logs_2026-11');
+  });
+
+  it('upgrades the headers of an earlier release (new columns appended, data kept)', async () => {
+    const { fake, lines, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    await setupUsers(fake, U, OPTS, out);
+    // Simulate sheets made by the first release: headers without the new columns.
+    const oldUsers = HEADERS.Users.slice(0, 10);
+    const oldGross = HEADERS.Gross_Daily.slice(0, 8);
+    await fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: U,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: [
+          {
+            range: "'Users'!A1:L2",
+            values: [
+              [...oldUsers, '', ''],
+              ['U001', 'x'],
+            ],
+          },
+        ],
+      },
+    });
+    await fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: B,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: [{ range: "'Gross_Daily'!A1:J1", values: [[...oldGross, '', '']] }],
+      },
+    });
+    await setupUsers(fake, U, OPTS, out);
+    await setupBoard(fake, B, OPTS, out);
+    expect(fake.peek(U, "'Users'!A1:L1")[0]?.slice(10)).toEqual(['dispatcher_ids', 'read_only']);
+    expect(fake.peek(U, "'Users'!A2:B2")[0]).toEqual(['U001', 'x']);
+    expect(fake.peek(B, "'Gross_Daily'!A1:J1")[0]?.slice(8)).toEqual(['dispatcher_id', 'driver']);
+    expect(lines.filter((l) => l.includes('header extended'))).toHaveLength(2);
+    expect(isOlderHeader(['a', 'b'], ['a', 'b', 'c'])).toBe(true);
+    expect(isOlderHeader(['a', 'x'], ['a', 'b', 'c'])).toBe(false);
+    expect(isOlderHeader(['a', 'b', 'c'], ['a', 'b', 'c'])).toBe(false);
   });
 });
 

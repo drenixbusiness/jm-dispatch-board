@@ -12,6 +12,10 @@ const toolEnv = z.object({
   SHEET_BOARD_ID: z.string().min(10),
   SHEET_USERS_ID: z.string().min(10),
   SHEET_LOGS_ID: z.string().min(10),
+  SHEET_GROSS_ARCHIVE_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length >= 10 ? v.trim() : undefined)),
   ADMIN_EMAIL: z.email(),
 });
 export type ToolEnv = z.infer<typeof toolEnv>;

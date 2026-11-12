@@ -2,6 +2,7 @@
  * Development/e2e only: an in-memory fake Board seeded with 55 trucks (+3 upcoming) and test users.
  * Never used in production (main.ts refuses JM_FAKE_SHEETS with NODE_ENV=production).
  */
+import { addDays, businessDay, mondayOf } from '@jm/shared';
 import type { Config } from '../config.js';
 import { hashPassword } from '../auth/passwords.js';
 import { FakeSheets } from '../sheets/fake.js';
@@ -36,9 +37,17 @@ const CITIES = [
 ];
 
 export async function createSeededFake(
-  cfg: Pick<Config, 'SHEET_BOARD_ID' | 'SHEET_USERS_ID' | 'SHEET_LOGS_ID'>,
+  cfg: Pick<
+    Config,
+    'SHEET_BOARD_ID' | 'SHEET_USERS_ID' | 'SHEET_LOGS_ID' | 'SHEET_GROSS_ARCHIVE_ID'
+  >,
+  opts2: { grossHistoryWeeks?: number; now?: Date } = {},
 ): Promise<FakeSheets> {
-  const fake = new FakeSheets([cfg.SHEET_BOARD_ID, cfg.SHEET_USERS_ID, cfg.SHEET_LOGS_ID]);
+  const fake = new FakeSheets(
+    [cfg.SHEET_BOARD_ID, cfg.SHEET_USERS_ID, cfg.SHEET_LOGS_ID, cfg.SHEET_GROSS_ARCHIVE_ID].filter(
+      (x): x is string => !!x,
+    ),
+  );
   const opts = {
     dryRun: false,
     reset: false,
@@ -101,6 +110,10 @@ export async function createSeededFake(
           return now;
         case 'dispatcher_id':
           return u.dispatcher_id ?? '';
+        case 'dispatcher_ids':
+          return (u.dispatcher_ids ?? []).join(',');
+        case 'read_only':
+          return u.read_only ? 'TRUE' : 'FALSE';
         case 'username':
           return u.username;
         case 'display_name':
@@ -128,6 +141,52 @@ export async function createSeededFake(
     spreadsheetId: cfg.SHEET_USERS_ID,
     requestBody: { valueInputOption: 'RAW', data: [{ range: "'Users'!A2", values: users }] },
   });
+  // Past Gross weeks (as if the board had been running), restored into SQLite at startup.
+  const weeks = opts2.grossHistoryWeeks ?? 0;
+  if (weeks > 0) {
+    const thisMonday = mondayOf(businessDay(opts2.now ?? new Date()));
+    const gross: CellValue[][] = [];
+    for (let w = weeks; w >= 1; w--) {
+      const monday = addDays(thisMonday, -7 * w);
+      statuses.forEach((status, i) => {
+        if (status === 'UPCOMING') return;
+        const id = `T${String(i + 1).padStart(3, '0')}`;
+        // Deterministic spread: some trucks well above the 8000 plan, some below.
+        const level = 0.55 + ((i * 37 + w * 11) % 60) / 100;
+        for (let d = 0; d < 6; d++) {
+          if ((i + d + w) % 7 === 0) continue; // a day off
+          const amount = Math.round((8000 / 5.5) * level * (0.8 + ((i + d) % 5) / 10));
+          gross.push([
+            addDays(monday, d),
+            id,
+            amount,
+            Math.round(amount / 2.4),
+            'ENROUTE',
+            `L${4400000 + i * 10 + d}`,
+            'seed',
+            new Date().toISOString(),
+            `D${(i % 7) + 1}`,
+            `Driver ${i + 1}`,
+          ]);
+        }
+      });
+    }
+    await fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: cfg.SHEET_BOARD_ID,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: [{ range: "'Gross_Daily'!A2", values: gross }],
+      },
+    });
+  }
+  // The owner's existing history spreadsheet already has tabs of its own; the board never
+  // touches them.
+  if (cfg.SHEET_GROSS_ARCHIVE_ID) {
+    await fake.spreadsheets.batchUpdate({
+      spreadsheetId: cfg.SHEET_GROSS_ARCHIVE_ID,
+      requestBody: { requests: [{ addSheet: { properties: { title: '2024-2026 (old)' } } }] },
+    });
+  }
   fake.calls = [];
   return fake;
 }

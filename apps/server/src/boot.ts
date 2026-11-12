@@ -10,6 +10,8 @@ import { EventBus } from './core/bus.js';
 import type { OpsLog } from './core/opslog.js';
 import { BoardService } from './core/service.js';
 import { BoardState } from './core/state.js';
+import { instrumentSheets, Metrics } from './core/metrics.js';
+import { Insights } from './core/insights.js';
 import { Lockout } from './auth/lockout.js';
 import { Sessions } from './auth/sessions.js';
 import type { AppContext, HttpConfig } from './http/context.js';
@@ -33,13 +35,15 @@ export interface BootOptions {
 
 export function createContext(o: BootOptions): AppContext {
   const now = o.now ?? (() => new Date());
+  const metrics = new Metrics();
+  const client = instrumentSheets(o.client, metrics);
   const state = new BoardState();
   const bus = new EventBus(1000);
   const alerts = new Alerts(o.db, bus);
   const budget = new WriteBudget(30, 60_000, () => now().getTime());
   const engine = new SyncEngine({
     db: o.db,
-    client: o.client,
+    client,
     ids: o.ids,
     state,
     bus,
@@ -50,7 +54,7 @@ export function createContext(o: BootOptions): AppContext {
     timeoutMs: o.timeoutMs ?? 30_000,
   });
   const sessions = new Sessions(o.db, () => now().getTime());
-  const ops = new SheetOps(engine, o.client, o.timeoutMs ?? 30_000);
+  const ops = new SheetOps(engine, client, o.timeoutMs ?? 30_000);
   const admin = new AdminService({
     db: o.db,
     engine,
@@ -75,6 +79,9 @@ export function createContext(o: BootOptions): AppContext {
     sessions,
     lockout: new Lockout(() => now().getTime()),
     daily,
+    metrics,
+    insights: new Insights(o.db, state, now),
+    now,
     startedAt: Date.now(),
     shuttingDown: false,
   };
@@ -85,6 +92,7 @@ export function startBackground(ctx: AppContext): () => void {
   const { engine, daily } = ctx;
   let lastSyncState = '';
   engine.onAfterRead = async () => {
+    await engine.restoreGrossIfEmpty();
     daily.checkDayChange();
     await daily.syncSnapshotToSheet();
     await daily.rotateEventsIfNeeded();
@@ -115,6 +123,7 @@ export function startBackground(ctx: AppContext): () => void {
   // Gross tab render (debounced inside), logs upload, sync status push.
   every(30_000, async () => {
     await daily.renderGrossIfDirty((a, b) => ctx.service.grossRange(a, b));
+    await daily.archiveGrossWeeks((a, b) => ctx.service.grossRange(a, b));
     await daily.uploadLogs();
     engine.checkDelay();
     const s = JSON.stringify(engine.syncStatus());

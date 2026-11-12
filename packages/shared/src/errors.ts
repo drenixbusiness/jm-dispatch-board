@@ -62,6 +62,18 @@ export const ERRORS = {
     ui: "You don't have access.",
     uz: "Ruxsat yo'q: bu amal faqat admin yoki ceo uchun.",
   },
+  'PERM-004': {
+    http: 403,
+    kind: 'http',
+    ui: 'Your account is view-only. Ask your admin.',
+    uz: "Foydalanuvchi cheklangan (read_only=true): faqat ko'rishi mumkin, o'zgartirish rad etildi.",
+  },
+  'PERM-005': {
+    http: 403,
+    kind: 'http',
+    ui: 'This week is closed. Ask your admin to change it.',
+    uz: "O'tgan hafta yopilgan va arxivlangan: dispetcher faqat joriy haftani o'zgartira oladi.",
+  },
   'MODE-001': {
     http: 423,
     kind: 'http',

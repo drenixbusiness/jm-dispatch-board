@@ -91,6 +91,8 @@ export interface GridProps {
   groups: GroupHeader[];
   planReachValue: number;
   canEditRow: (r: TruckRow) => boolean;
+  /** Working fields this user may change (default: all editable columns). */
+  editableFields?: readonly string[];
   allowUpcoming: boolean;
   cells?: Map<string, CellUi>;
   flashes?: Map<string, { kind: 'remote' | 'conflict'; at: number }>;
@@ -210,8 +212,10 @@ export function BoardGrid(p: GridProps) {
     [flat.length],
   );
 
+  const fieldOk = (col: ColMeta) =>
+    col.editable && (!p.editableFields || p.editableFields.includes(col.key));
   const isEditable = (row: TruckRow, col: ColMeta) =>
-    !!p.onEdit && col.editable && p.canEditRow(row);
+    !!p.onEdit && fieldOk(col) && p.canEditRow(row);
 
   const commit = (rowIdx: number, colIdx: number, value: string) => {
     const r = flat[rowIdx];
@@ -318,7 +322,7 @@ export function BoardGrid(p: GridProps) {
                   return (
                     <th key={h.id} className={c.align === 'right' ? 'text-right' : ''}>
                       <span className="inline-flex items-center gap-1">
-                        {!c.editable && !c.computed && <Lock size={10} aria-label="read-only" />}
+                        {!fieldOk(c) && !c.computed && <Lock size={10} aria-label="read-only" />}
                         {c.computed && <Equal size={10} aria-label="computed" />}
                         {c.label}
                       </span>

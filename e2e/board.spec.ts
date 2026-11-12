@@ -11,6 +11,9 @@ async function login(page: Page, username: string) {
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill(PW);
   await page.getByRole('button', { name: 'Sign in' }).click();
+  // The CEO starts on the dashboard, everyone else on the board.
+  await page.waitForURL((u) => u.pathname === '/board' || u.pathname === '/dashboard');
+  if (page.url().includes('/dashboard')) await page.goto('/board');
   await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
   await expect(page.locator('tr[data-truck]').first()).toBeVisible();
 }
@@ -61,7 +64,7 @@ test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
 });
 
 test('optimistic update, then rollback with the error code on failure', async ({ page }) => {
-  await login(page, 'dave');
+  await login(page, 'avazbek');
   const total = cell(page, 'T002', 'total');
   const before = (await total.textContent()) ?? '';
   await total.dblclick();
@@ -138,26 +141,81 @@ test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async 
   await expect(user.getByTestId('sheet-banner')).toHaveCount(0);
 });
 
-test('Gross: every role can edit amount, miles and load number', async ({ browser }) => {
-  for (const [i, u] of ['magnus', 'dave', 'avazbek', 'admin', 'ceo'].entries()) {
+test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO edit', async ({
+  browser,
+}) => {
+  const open = async (u: string) => {
     const page = await (await browser.newContext()).newPage();
     await login(page, u);
-    await page.getByRole('link', { name: 'Gross' }).click();
+    await page.getByRole('link', { name: 'Gross', exact: true }).click();
     await expect(page.getByTestId('gross-table')).toBeVisible();
-    const day = await page.locator('th').nth(2).textContent();
-    expect(day).toMatch(/^Mon/);
-    const amount = page.locator('input[aria-label^="Amount T006"]').first();
-    await amount.fill(String(1000 + i));
-    await amount.press('Enter');
-    const load = page.locator('input[aria-label^="Load T006"]').first();
-    await load.fill(`LD-${u}`);
-    await load.press('Enter');
-    await expect
+    return page;
+  };
+  const saved = (page: Page, text: string) =>
+    expect
       .poll(async () =>
         (await page.request.get('/api/gross')).json().then((w) => JSON.stringify(w.entries)),
       )
-      .toContain(`LD-${u}`);
+      .toContain(text);
+
+  // magnus (MAGNUS group: T001) edits his own truck; FRANK's T002 is view only.
+  const magnus = await open('magnus');
+  expect(await magnus.locator('th').nth(2).textContent()).toMatch(/^Mon/);
+  await magnus.getByLabel('Show group').selectOption('all');
+  const amount = magnus.locator('input[aria-label^="Amount T001"]').first();
+  await amount.fill('1001');
+  await amount.press('Enter');
+  const load = magnus.locator('input[aria-label^="Load T001"]').first();
+  await load.fill('LD-magnus');
+  await load.press('Enter');
+  await saved(magnus, 'LD-magnus');
+  await expect(magnus.locator('input[aria-label^="Amount T002"]')).toHaveCount(0);
+  await expect(magnus.locator('tr[data-truck="T002"]')).toHaveAttribute('aria-readonly', 'true');
+
+  // an updater only looks
+  const dave = await open('dave');
+  await expect(dave.locator('input[aria-label^="Amount "]')).toHaveCount(0);
+  await expect(dave.getByRole('note')).toContainText('View only');
+
+  // admin and CEO edit any group
+  for (const u of ['admin', 'ceo']) {
+    const page = await open(u);
+    const l = page.locator('input[aria-label^="Load T006"]').first();
+    await l.fill(`LD-${u}`);
+    await l.press('Enter');
+    await saved(page, `LD-${u}`);
   }
+});
+
+test('CEO starts on the dashboard; history and drivers pages; admin metrics', async ({
+  browser,
+}) => {
+  const ceo = await (await browser.newContext()).newPage();
+  await ceo.goto('/');
+  await ceo.getByLabel('Username').fill('ceo');
+  await ceo.getByLabel('Password').fill(PW);
+  await ceo.getByRole('button', { name: 'Sign in' }).click();
+  await expect(ceo.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(ceo.locator('[data-tile="Trucks"]')).toContainText('55');
+  await expect(ceo.locator('[data-plan="Plan last week"]')).toContainText('Below');
+  await ceo.getByRole('link', { name: 'Gross history' }).click();
+  await expect(ceo.getByTestId('history-groups')).toBeVisible();
+  await ceo.getByRole('button', { name: 'Last 90 days' }).click();
+  await expect(ceo.getByTestId('history-groups').locator('tbody tr').first()).toContainText('$');
+  await ceo.getByRole('link', { name: 'Drivers' }).click();
+  await expect(ceo.getByTestId('fleet')).toContainText('Driver 1');
+  // a dispatcher has none of these pages
+  const magnus = await (await browser.newContext()).newPage();
+  await login(magnus, 'magnus');
+  await expect(magnus.getByRole('link', { name: 'Dashboard' })).toHaveCount(0);
+  await magnus.goto('/dashboard');
+  await expect(magnus.getByRole('heading', { name: 'Board' })).toBeVisible();
+
+  const admin = await (await browser.newContext()).newPage();
+  await login(admin, 'admin');
+  await admin.goto('/admin?tab=metrics');
+  await expect(admin.getByTestId('metrics')).toContainText('NORMAL');
+  await expect(admin.locator('[data-metric="Latency p95"]')).toContainText('ms');
 });
 
 test('session expired page after logout elsewhere; forced password change', async ({ page }) => {
@@ -173,16 +231,8 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await expect(page.getByRole('heading', { name: 'Board' })).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.
   await page.context().clearCookies();
-  // Any request now fails with AUTH-003. A background refetch may show the expired page before
-  // we edit; its "Sign in again" button has focus, so never send keys to the page blindly
-  // (a stray Enter would click it). Keys go only to the editor, and only if it opened.
-  try {
-    await cell(page, 'T009', 'notes').dblclick({ timeout: 3000 });
-    const editor = page.getByLabel('Notes', { exact: true });
-    await editor.fill('x', { timeout: 2000 });
-    await editor.press('Enter', { timeout: 2000 });
-  } catch {
-    // The expired page came first: that is what we check below.
-  }
+  // Any request now fails with AUTH-003: opening another page makes one for sure. (Never send
+  // keys to the page blindly here: the expired page focuses its "Sign in again" button.)
+  await page.getByRole('link', { name: 'Gross', exact: true }).click();
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
 });

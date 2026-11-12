@@ -6,7 +6,12 @@
  * Idempotent: running it again keeps existing tabs and data.
  * --reset deletes and recreates every Board tab (asks for confirmation).
  */
-import { setupBoard, setupLogs, setupUsers } from '../../apps/server/src/setup/setup.js';
+import {
+  checkArchive,
+  setupBoard,
+  setupLogs,
+  setupUsers,
+} from '../../apps/server/src/setup/setup.js';
 import { ask, hasFlag, loadToolEnv, realClient, run } from '../common.js';
 
 run(async () => {
@@ -33,6 +38,12 @@ run(async () => {
   await setupUsers(client, env.SHEET_USERS_ID, opts, out);
   console.log('== Logs spreadsheet');
   await setupLogs(client, env.SHEET_LOGS_ID, opts, out);
+  if (env.SHEET_GROSS_ARCHIVE_ID) {
+    console.log('== Gross archive spreadsheet');
+    await checkArchive(client, env.SHEET_GROSS_ARCHIVE_ID, out);
+  } else {
+    console.log('== Gross archive: SHEET_GROSS_ARCHIVE_ID not set, weekly archive is off');
+  }
   console.log(
     dryRun ? 'Dry run finished: nothing was written.' : 'Done. Next: npm run migrate -- --dry-run',
   );

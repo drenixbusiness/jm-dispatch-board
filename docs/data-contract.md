@@ -1,6 +1,6 @@
 # Data contract (authoritative)
 
-Copy of section 6 of the build brief. Implementation notes and choices are in `DECISIONS.md`.
+Copy of section 6 of the build brief, **with the owner's changes of 2026-11-12** (Gross per dispatcher, weekly archive, updater groups, view-only accounts, CEO/admin pages). Implementation notes and choices are in `DECISIONS.md`.
 
 ## 6.1 General rules
 
@@ -46,16 +46,16 @@ Header counters are **formulas** over column F using the Statuses groups (6.3). 
 
 Technical tabs (first row is the header, snake_case):
 
-| Tab         | Columns                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Trucks      | truck_id, unit, eq, dispatcher_id, sort_order, active                                                                                                                                 |
-| Drivers     | driver_id, name, phone, truck_id, active                                                                                                                                              |
-| Dispatchers | dispatcher_id, name, label, sort_order, shift_id                                                                                                                                      |
-| Shifts      | shift_id, name, team (dispatch/update/afterhours), members, start_local, end_local, days                                                                                              |
-| Statuses    | code, hotkey, color_name, group, sort_order, active                                                                                                                                   |
-| Settings    | setting_key, setting_value, updated_by, updated_at (keys: mode, plan_reach, tz, company_name, mc, usdot, emails, phones, address)                                                     |
-| Events      | event_id, request_id, at_utc, at_central, changed_by, entity_type, entity_id, field_name, old_value, new_value, source (BOARD/SHEET/SYSTEM), version                                  |
-| Gross_Daily | work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at (key: work_day+truck_id; day_status: ENROUTE, HOME, SHOP, REST, VACATION, STUCK, NO_LOAD, LOAD_ISSUE) |
+| Tab         | Columns                                                                                                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trucks      | truck_id, unit, eq, dispatcher_id, sort_order, active                                                                                                                                                                                                                     |
+| Drivers     | driver_id, name, phone, truck_id, active                                                                                                                                                                                                                                  |
+| Dispatchers | dispatcher_id, name, label, sort_order, shift_id                                                                                                                                                                                                                          |
+| Shifts      | shift_id, name, team (dispatch/update/afterhours), members, start_local, end_local, days                                                                                                                                                                                  |
+| Statuses    | code, hotkey, color_name, group, sort_order, active                                                                                                                                                                                                                       |
+| Settings    | setting_key, setting_value, updated_by, updated_at (keys: mode, plan_reach, tz, company_name, mc, usdot, emails, phones, address)                                                                                                                                         |
+| Events      | event_id, request_id, at_utc, at_central, changed_by, entity_type, entity_id, field_name, old_value, new_value, source (BOARD/SHEET/SYSTEM), version                                                                                                                      |
+| Gross_Daily | work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver (key: work_day+truck_id; day_status: ENROUTE, HOME, SHOP, REST, VACATION, STUCK, NO_LOAD, LOAD_ISSUE; dispatcher_id and driver are those of the time of the entry) |
 
 Seed values: Dispatchers: MAGNUS(1), FRANK(2), THEO(3), BOB/GEORGE(4), JOHN(5), DAVE(6), SHAWN(7). Shifts: Update team = DAVE/Oqiljon, Afterhours team = Avazbek/Nodirbek/Saidakbar (times filled later by Admin). Settings: mode=NORMAL, plan_reach=8000, tz=America/Chicago, company data from the old Today header (Joshua Meuzelaar LLC, MC 1031523, USDOT 3268702, emails operations@jdmcofreight.com and jdmcofreightllc@gmail.com, phones (630) 270-6419 and (331) 264-5850, address 21W311 AHLSTRAND RD LOMBARD, IL 60148).
 
@@ -87,7 +87,7 @@ Counters: Ready = status READY; Reserved; Dispatched; Enroute; Shop; Reupdate = 
 
 ## 6.4 Users file (SHEET_USERS_ID, tab `Users`)
 
-`user_id, username (unique, lowercase, 3-32), display_name, password_hash (argon2id only), role (dispatch|update|afterhours|admin|ceo), dispatcher_id (only for dispatch), active, must_change_password, created_at, updated_at`. Loaded into memory at startup and every 60 s: login never calls Sheets. Admin/CEO create users in the board: a temporary password is shown once, only the hash is written, `must_change_password=true`. Last login time and sessions live in SQLite. Password rule: at least 10 characters.
+`user_id, username (unique, lowercase, 3-32), display_name, password_hash (argon2id only), role (dispatch|update|afterhours|admin|ceo), dispatcher_id (only for dispatch), active, must_change_password, created_at, updated_at, dispatcher_ids (only for update: comma-separated groups the updater looks after), read_only (view-only account)`. The last two columns were added later; `setup-sheets` appends them to an existing header. Loaded into memory at startup and every 60 s: login never calls Sheets. Admin/CEO create users in the board: a temporary password is shown once, only the hash is written, `must_change_password=true`. Last login time and sessions live in SQLite. Password rule: at least 10 characters.
 
 ## 6.5 Logs file (SHEET_LOGS_ID)
 
@@ -95,22 +95,30 @@ Full logs are local files (primary). The uploader appends only WARN/ERROR, start
 
 ## 6.6 Permissions (enforced on the server for every request)
 
-| Action                                                        | dispatch       | update | afterhours | admin  | ceo    |
-| ------------------------------------------------------------- | -------------- | ------ | ---------- | ------ | ------ |
-| View Board, Yesterday                                         | yes            | yes    | yes        | yes    | yes    |
-| Edit Status, Load, ETA, Origin, Destination, Total, Notes     | own group only | all    | all        | all    | all    |
-| Edit Driver, Unit, EQ, Phone                                  | no             | no     | no         | yes    | yes    |
-| Move truck to another dispatcher; add/archive truck or driver | no             | no     | no         | yes    | yes    |
-| Edit Yesterday                                                | nobody         | nobody | nobody     | nobody | nobody |
-| View and edit Gross (amount, miles, load number)              | yes            | yes    | yes        | yes    | yes    |
-| Reference data (dispatchers, shifts, statuses, settings)      | no             | no     | no         | yes    | yes    |
-| Users: create, disable, reset password                        | no             | no     | no         | yes    | yes    |
-| Switch mode NORMAL/SHEET                                      | no             | no     | no         | yes    | yes    |
-| Alert details, Events and Logs                                | no             | no     | no         | yes    | yes    |
-| Basic alerts ("sync is slow")                                 | yes            | yes    | yes        | yes    | yes    |
+| Action                                                        | dispatch                         | update               | afterhours | admin               | ceo                 |
+| ------------------------------------------------------------- | -------------------------------- | -------------------- | ---------- | ------------------- | ------------------- |
+| View Board, Yesterday                                         | yes                              | yes                  | yes        | yes                 | yes                 |
+| Edit Status, ETA, Notes                                       | own group only                   | assigned groups only | all        | all                 | all                 |
+| Edit Load, Origin, Destination, Total                         | own group only                   | no                   | all        | all                 | all                 |
+| Edit Driver, Unit, EQ, Phone                                  | no                               | no                   | no         | yes                 | yes                 |
+| Move truck to another dispatcher; add/archive truck or driver | no                               | no                   | no         | yes                 | yes                 |
+| Edit Yesterday                                                | nobody                           | nobody               | nobody     | nobody              | nobody              |
+| View Gross (all groups)                                       | yes                              | yes                  | yes        | yes                 | yes                 |
+| Edit Gross (amount, miles, day status, load number)           | own group's trucks, current week | no                   | no         | any truck, any week | any truck, any week |
+| Dashboard, Gross history, Drivers page                        | no                               | no                   | no         | yes                 | yes                 |
+| Reference data (dispatchers, shifts, statuses, settings)      | no                               | no                   | no         | yes                 | yes                 |
+| Users: create, edit, restrict, block, reset password, delete  | no                               | no                   | no         | yes                 | yes                 |
+| Switch mode NORMAL/SHEET                                      | no                               | no                   | no         | yes                 | yes                 |
+| Alert details, Events and Logs                                | no                               | no                   | no         | yes                 | yes                 |
+| Metrics (requests, latency, errors, Sheets calls)             | no                               | no                   | no         | yes                 | no                  |
+| Basic alerts ("sync is slow")                                 | yes                              | yes                  | yes        | yes                 | yes                 |
 
-A dispatch user belongs to exactly one dispatcher group. UPCOMING trucks (no dispatcher) are not editable by dispatch users.
+A dispatch user belongs to exactly one dispatcher group; an update user looks after zero or more groups (`dispatcher_ids`). UPCOMING trucks (no dispatcher) are not editable by dispatch or update users. A view-only (`read_only`) account of any role changes nothing (PERM-004). Only a CEO changes a CEO account.
+
+## 6.6b Weekly Gross archive (SHEET_GROSS_ARCHIVE_ID)
+
+The owner's existing spreadsheet with all past Gross weeks. Every Monday 00:00 Central the board adds a tab `MM.DD.YYYY - MM.DD.YYYY` (the finished Monday - Sunday) with the same layout as the Gross tab, and from then on a dispatcher can no longer change that week (PERM-005). The board never changes tabs it did not create. Optional: without the variable the archive is off.
 
 ## 6.7 Error codes
 
-The full table (code, HTTP status, UI text, Uzbek log text) is implemented in `packages/shared/src/errors.ts`. The UI shows text + code; 500 errors show `request_id`. Critical alerts (SYNC-002, SYNC-004, SYS-002) show as a red banner; others in the bell list. Alerts persist in SQLite and are shown after login until acknowledged. Only Admin/CEO see the details.
+PERM-004 (view-only account) and PERM-005 (closed week) were added on 2026-11-12. The full table (code, HTTP status, UI text, Uzbek log text) is implemented in `packages/shared/src/errors.ts`. The UI shows text + code; 500 errors show `request_id`. Critical alerts (SYNC-002, SYNC-004, SYS-002) show as a red banner; others in the bell list. Alerts persist in SQLite and are shown after login until acknowledged. Only Admin/CEO see the details.

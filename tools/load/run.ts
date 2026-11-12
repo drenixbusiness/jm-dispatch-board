@@ -54,7 +54,7 @@ async function main() {
   });
   try {
     await waitHealth();
-    const sessions = await Promise.all(['admin', 'ceo', 'dave', 'avazbek'].map(login));
+    const sessions = await Promise.all(['admin', 'ceo', 'avazbek', 'admin'].map(login));
     const board = (await (
       await fetch(`${BASE}/api/board`, { headers: { cookie: sessions[0]?.cookie ?? '' } })
     ).json()) as { trucks: { truck_id: string; version: number }[] };

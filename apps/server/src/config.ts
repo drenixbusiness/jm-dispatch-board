@@ -16,6 +16,11 @@ const envSchema = z.object({
   SHEET_BOARD_ID: z.string().min(10),
   SHEET_USERS_ID: z.string().min(10),
   SHEET_LOGS_ID: z.string().min(10),
+  /** The existing spreadsheet with all past Gross weeks; one new tab per week. Optional. */
+  SHEET_GROSS_ARCHIVE_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length >= 10 ? v.trim() : undefined)),
   ADMIN_EMAIL: z.email(),
   SESSION_COOKIE_NAME: z
     .string()
@@ -70,6 +75,9 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
     SHEET_BOARD_ID: mask(cfg.SHEET_BOARD_ID),
     SHEET_USERS_ID: mask(cfg.SHEET_USERS_ID),
     SHEET_LOGS_ID: mask(cfg.SHEET_LOGS_ID),
+    SHEET_GROSS_ARCHIVE_ID: cfg.SHEET_GROSS_ARCHIVE_ID
+      ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
+      : 'not set (weekly archive off)',
     ADMIN_EMAIL: cfg.ADMIN_EMAIL ? 'set' : 'missing',
     SESSION_COOKIE_NAME: cfg.SESSION_COOKIE_NAME,
   };

@@ -69,6 +69,8 @@ export const HEADERS = {
     'load_ref',
     'updated_by',
     'updated_at',
+    'dispatcher_id',
+    'driver',
   ],
   Users: [
     'user_id',
@@ -81,6 +83,8 @@ export const HEADERS = {
     'must_change_password',
     'created_at',
     'updated_at',
+    'dispatcher_ids',
+    'read_only',
   ],
   Logs: [
     'at_central',
@@ -94,6 +98,15 @@ export const HEADERS = {
     'detail',
   ],
 } as const;
+
+/**
+ * Columns added after the first release. Older sheets may not have them yet: parsing treats them
+ * as empty and setup-sheets appends them to the header.
+ */
+export const NEW_COLUMNS: Partial<Record<keyof typeof HEADERS, readonly string[]>> = {
+  Users: ['dispatcher_ids', 'read_only'],
+  Gross_Daily: ['dispatcher_id', 'driver'],
+};
 
 /** Today columns. Index is 0-based (A = 0). */
 export const TODAY_COLS = {

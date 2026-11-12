@@ -83,8 +83,13 @@ export interface UserRecord {
   display_name: string;
   password_hash: string;
   role: Role;
+  /** Dispatch role: the one group the user works in. */
   dispatcher_id: string | null;
+  /** Update role: the dispatcher groups this updater looks after. */
+  dispatcher_ids: string[];
   active: boolean;
+  /** Restricted: may sign in and look, but cannot change anything. */
+  read_only: boolean;
   must_change_password: boolean;
   created_at: string;
   updated_at: string;
@@ -116,6 +121,9 @@ export interface GrossDaily {
   load_ref: string;
   updated_by: string;
   updated_at: string;
+  /** Dispatcher group and driver name when the entry was made (history keeps them). */
+  dispatcher_id: string | null;
+  driver: string;
 }
 
 export interface Counters {
@@ -199,4 +207,139 @@ export interface GrossWeekResponse {
   entries: GrossDaily[];
   stats: GrossStats;
   plan_reach: number;
+}
+
+// ---------------------------------------------------------------- CEO / admin insights
+
+/** Gross of one truck over a period, compared with the plan. */
+export interface DriverGross {
+  truck_id: string;
+  driver: string;
+  unit: string;
+  dispatcher_id: string | null;
+  dispatcher: string;
+  amount: number;
+  miles: number;
+  /** Plan for the period (weekly plan prorated by days). */
+  plan: number;
+  /** amount - plan */
+  diff: number;
+  result: PlanResult;
+}
+
+export type PlanResult = 'below' | 'met' | 'above';
+
+export interface PlanSummary {
+  from: string;
+  to: string;
+  plan: number;
+  below: number;
+  met: number;
+  above: number;
+  total_amount: number;
+  top: DriverGross[];
+  bottom: DriverGross[];
+}
+
+export interface DashboardResponse {
+  day: string;
+  plan_reach: number;
+  fleet: {
+    trucks: number;
+    drivers: number;
+    /** Group READY or ROLLING. */
+    moving: number;
+    ready: number;
+    shop: number;
+    home: number;
+    truck_issue: number;
+    rest: number;
+    other: number;
+    upcoming: number;
+    by_status: Record<string, number>;
+  };
+  week: PlanSummary;
+  last_week: PlanSummary;
+  month: PlanSummary & { label: string };
+  by_dispatcher: {
+    dispatcher_id: string | null;
+    dispatcher: string;
+    week: number;
+    month: number;
+  }[];
+}
+
+export interface GrossHistoryEntry extends GrossDaily {
+  unit: string;
+  dispatcher: string;
+}
+
+export interface GrossHistoryGroup {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+  amount: number;
+  miles: number;
+  /** Truck-days with an amount. */
+  days: number;
+  trucks: number;
+}
+
+export interface GrossHistoryResponse {
+  from: string;
+  to: string;
+  group_by: 'day' | 'week' | 'month' | 'truck' | 'dispatcher';
+  groups: GrossHistoryGroup[];
+  entries: GrossHistoryEntry[];
+  /** True when entries were cut at the limit (groups and totals are still complete). */
+  truncated: boolean;
+  totals: { amount: number; miles: number; rpm: number | null; trucks: number };
+}
+
+export interface MetricsResponse {
+  at: string;
+  uptime_s: number;
+  process: {
+    rss_mb: number;
+    heap_used_mb: number;
+    heap_total_mb: number;
+    event_loop_lag_ms: number;
+    node: string;
+    pid: number;
+  };
+  http: {
+    since: string;
+    requests: number;
+    per_minute: number;
+    errors_4xx: number;
+    errors_5xx: number;
+    latency_ms: { p50: number; p95: number; p99: number; max: number };
+    by_route: {
+      route: string;
+      count: number;
+      errors: number;
+      p50: number;
+      p95: number;
+      max: number;
+    }[];
+    by_code: { code: string; count: number }[];
+    last_minutes: { minute: string; requests: number; errors: number; p95: number }[];
+  };
+  sessions: { active: number; users_online: number };
+  sse: { clients: number };
+  sheets: {
+    mode: string;
+    sync: string;
+    outbox_pending: number;
+    last_read_at: string | null;
+    last_write_at: string | null;
+    calls: number;
+    failures: number;
+    latency_ms: { p50: number; p95: number; max: number };
+    budget_used_last_minute: number;
+    budget_limit: number;
+  };
+  db: { size_mb: number; gross_rows: number; events_pending: number };
+  archive: { enabled: boolean; last_week: string | null; last_at: string | null };
 }

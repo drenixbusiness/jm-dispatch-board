@@ -4,7 +4,13 @@ import {
   addDays,
   businessDay,
   can,
+  canEditTruckRow,
+  checkGrossEdit,
   checkTruckEdit,
+  editableFields,
+  archiveTabName,
+  planResult,
+  proratedPlan,
   cleanText,
   computeCounters,
   formatDayUS,
@@ -186,7 +192,10 @@ describe('permission matrix (every cell of 6.6)', () => {
     'truck.manage': [N, N, N, Y, Y],
     'yesterday.edit': [N, N, N, N, N],
     'gross.view': [Y, Y, Y, Y, Y],
-    'gross.edit': [Y, Y, Y, Y, Y],
+    'gross.edit': [Y, N, N, Y, Y],
+    'gross.history': [N, N, N, Y, Y],
+    'ceo.dashboard': [N, N, N, Y, Y],
+    'admin.metrics': [N, N, N, Y, N],
     'ref.manage': [N, N, N, Y, Y],
     'users.manage': [N, N, N, Y, Y],
     'mode.switch': [N, N, N, Y, Y],
@@ -202,7 +211,11 @@ describe('permission matrix (every cell of 6.6)', () => {
   const own = { dispatcher_id: 'D1', status: 'READY' };
   const other = { dispatcher_id: 'D2', status: 'READY' };
   const upcoming = { dispatcher_id: null, status: 'UPCOMING' };
-  const actor = (role: Role, d: string | null = null) => ({ role, dispatcher_id: d });
+  const actor = (role: Role, d: string | null = null, ids: string[] = []) => ({
+    role,
+    dispatcher_id: d,
+    dispatcher_ids: ids,
+  });
 
   it('dispatch edits working fields of own group only', () => {
     expect(checkTruckEdit(actor('dispatch', 'D1'), own, ['status'])).toBeNull();
@@ -211,8 +224,38 @@ describe('permission matrix (every cell of 6.6)', () => {
     expect(checkTruckEdit(actor('dispatch', 'D1'), own, ['status'], 'UPCOMING')).toBe('PERM-001');
     expect(checkTruckEdit(actor('dispatch', null), own, ['status'])).toBe('PERM-002');
   });
-  it('update/afterhours/admin/ceo edit working fields of all trucks', () => {
-    for (const r of ['update', 'afterhours', 'admin', 'ceo'] as const) {
+  it('update edits Status, ETA, Notes of assigned groups only', () => {
+    const u = actor('update', null, ['D1', 'D3']);
+    expect(checkTruckEdit(u, own, ['status', 'eta_raw', 'notes'])).toBeNull();
+    expect(checkTruckEdit(u, own, ['load'])).toBe('PERM-001');
+    expect(checkTruckEdit(u, own, ['total'])).toBe('PERM-001');
+    expect(checkTruckEdit(u, other, ['notes'])).toBe('PERM-002');
+    expect(checkTruckEdit(u, upcoming, ['notes'])).toBe('PERM-002');
+    expect(checkTruckEdit(u, own, ['status'], 'UPCOMING')).toBe('PERM-001');
+    expect(checkTruckEdit(actor('update'), own, ['notes'])).toBe('PERM-002');
+    expect(editableFields(u)).toEqual(['status', 'eta_raw', 'notes']);
+  });
+  it('a read-only account changes nothing', () => {
+    for (const r of ROLES) {
+      const a = { ...actor(r, 'D1', ['D1']), read_only: true };
+      expect(checkTruckEdit(a, own, ['notes'])).toBe('PERM-004');
+      expect(canEditTruckRow(a, own)).toBe(false);
+      expect(checkGrossEdit(a, 'D1', '2026-11-10', '2026-11-09')).toBe('PERM-004');
+    }
+  });
+  it('gross: dispatch own group in the current week; admin/ceo any; others none', () => {
+    const mon = '2026-11-09';
+    expect(checkGrossEdit(actor('dispatch', 'D1'), 'D1', '2026-11-12', mon)).toBeNull();
+    expect(checkGrossEdit(actor('dispatch', 'D1'), 'D2', '2026-11-12', mon)).toBe('PERM-002');
+    expect(checkGrossEdit(actor('dispatch', 'D1'), null, '2026-11-12', mon)).toBe('PERM-002');
+    expect(checkGrossEdit(actor('dispatch', 'D1'), 'D1', '2026-11-08', mon)).toBe('PERM-005');
+    for (const r of ['admin', 'ceo'] as const)
+      expect(checkGrossEdit(actor(r), 'D2', '2026-10-01', mon)).toBeNull();
+    for (const r of ['update', 'afterhours'] as const)
+      expect(checkGrossEdit(actor(r, null, ['D1']), 'D1', '2026-11-12', mon)).toBe('PERM-003');
+  });
+  it('afterhours/admin/ceo edit working fields of all trucks', () => {
+    for (const r of ['afterhours', 'admin', 'ceo'] as const) {
       expect(checkTruckEdit(actor(r), other, ['load', 'total'])).toBeNull();
       expect(checkTruckEdit(actor(r), upcoming, ['notes'])).toBeNull();
     }
@@ -246,5 +289,22 @@ describe('validateTruckChanges', () => {
   it('a formula-looking text stays plain text', () => {
     const r = validateTruckChanges({ notes: '=HYPERLINK("http://x","y")' });
     expect(r).toMatchObject({ ok: true, value: { notes: '=HYPERLINK("http://x","y")' } });
+  });
+});
+
+describe('plan and archive helpers', () => {
+  it('plan result bands', () => {
+    expect(planResult(7999.99, 8000)).toBe('below');
+    expect(planResult(8000, 8000)).toBe('met');
+    expect(planResult(8799.99, 8000)).toBe('met');
+    expect(planResult(8800, 8000)).toBe('above');
+  });
+  it('prorated plan', () => {
+    expect(proratedPlan(8000, 7)).toBe(8000);
+    expect(proratedPlan(8000, 30)).toBe(34285.71);
+  });
+  it('archive tab name is Monday - Sunday', () => {
+    expect(archiveTabName('2026-11-02')).toBe('11.02.2026 - 11.08.2026');
+    expect(archiveTabName('2026-12-28')).toBe('12.28.2026 - 01.03.2027');
   });
 });

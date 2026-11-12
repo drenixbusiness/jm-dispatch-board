@@ -14,16 +14,17 @@ import { IDS, seedFake } from './harness.js';
 export const ORIGIN = 'https://board.test';
 export const PW = 'correct-horse-1';
 
-const USERS: [string, string, string | null, boolean, boolean][] = [
-  // username, role, dispatcher, active, must_change
+const USERS: [string, string, string | null, boolean, boolean, string?, boolean?][] = [
+  // username, role, dispatcher, active, must_change, dispatcher_ids (update), read_only
   ['admin', 'admin', null, true, false],
   ['ceo', 'ceo', null, true, false],
   ['magnus', 'dispatch', 'D1', true, false],
   ['frank', 'dispatch', 'D2', true, false],
-  ['dave', 'update', null, true, false],
+  ['dave', 'update', null, true, false, 'D1,D2'],
   ['avaz', 'afterhours', null, true, false],
   ['newbie', 'update', null, true, true],
   ['gone', 'update', null, false, false],
+  ['viewer', 'afterhours', null, true, false, '', true],
 ];
 
 let cachedHash: string | null = null;
@@ -36,7 +37,7 @@ export interface Api {
   logLines: string[];
   login(username: string, password?: string): Promise<{ cookie: string; csrf: string }>;
   call(
-    method: 'GET' | 'POST' | 'PATCH' | 'PUT',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     opts?: {
       auth?: { cookie: string; csrf: string };
@@ -52,7 +53,7 @@ export async function makeApi(): Promise<Api> {
   await seedFake(fake);
   cachedHash ??= await hashPassword(PW);
   const now = new Date().toISOString();
-  const rows: CellValue[][] = USERS.map(([u, role, d, active, must], i) =>
+  const rows: CellValue[][] = USERS.map(([u, role, d, active, must, ids, ro], i) =>
     HEADERS.Users.map((h): CellValue => {
       const rec: Record<string, CellValue> = {
         user_id: `U${i + 1}`,
@@ -65,6 +66,8 @@ export async function makeApi(): Promise<Api> {
         must_change_password: must ? 'TRUE' : 'FALSE',
         created_at: now,
         updated_at: now,
+        dispatcher_ids: ids ?? '',
+        read_only: ro ? 'TRUE' : 'FALSE',
       };
       return rec[h] ?? '';
     }),

@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   let serviceEmail = '';
   if (fakeMode) {
     const { createSeededFake } = await import('./dev/fakeSeed.js');
-    client = await createSeededFake(cfg);
+    client = await createSeededFake(cfg, { grossHistoryWeeks: 10 });
     serviceEmail = 'fake@fake.iam.gserviceaccount.com';
   } else {
     client = await createRealClient(cfg.GOOGLE_SA_KEY_FILE);
@@ -91,7 +91,12 @@ async function main(): Promise<void> {
   const ctx = createContext({
     db,
     client,
-    ids: { board: cfg.SHEET_BOARD_ID, users: cfg.SHEET_USERS_ID, logs: cfg.SHEET_LOGS_ID },
+    ids: {
+      board: cfg.SHEET_BOARD_ID,
+      users: cfg.SHEET_USERS_ID,
+      logs: cfg.SHEET_LOGS_ID,
+      archive: cfg.SHEET_GROSS_ARCHIVE_ID,
+    },
     log,
     emails: { owner: cfg.ADMIN_EMAIL, service: serviceEmail },
     http: {

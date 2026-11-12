@@ -13,6 +13,7 @@ import {
   dispatcherPatchSchema,
   driverCreateSchema,
   driverPatchSchema,
+  grossHistoryQuerySchema,
   grossPutSchema,
   isoDay,
   isValidDay,
@@ -30,6 +31,7 @@ import {
   type Action,
   type BoardResponse,
   type MeResponse,
+  type MetricsResponse,
   type UserRecord,
 } from '@jm/shared';
 import { AppError } from '../core/service.js';
@@ -262,6 +264,30 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     return reply.status(res.status).send(res.body);
   });
 
+  // ------------------------------------------------------------- CEO / admin insights
+  app.get('/api/dashboard', async (req, reply) => {
+    need(req, 'ceo.dashboard');
+    const { month } = z
+      .object({
+        month: z
+          .string()
+          .regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/)
+          .optional(),
+      })
+      .parse(req.query);
+    return reply.send(ctx.insights.dashboard({ month }));
+  });
+
+  app.get('/api/gross/history', async (req, reply) => {
+    need(req, 'gross.history');
+    const q = grossHistoryQuerySchema.parse(req.query);
+    if (!isValidDay(q.from) || !isValidDay(q.to) || q.from > q.to)
+      throw new AppError('VAL-002', { message: 'Invalid date range.' });
+    if (Date.parse(q.to) - Date.parse(q.from) > 3 * 366 * 86400_000)
+      throw new AppError('VAL-002', { message: 'Choose at most 3 years.' });
+    return reply.send(ctx.insights.history(q));
+  });
+
   // ------------------------------------------------------------- reference data
   const kinds = z.enum(['trucks', 'drivers', 'dispatchers', 'shifts', 'statuses', 'settings']);
   app.get('/api/ref/:kind', async (req, reply) => {
@@ -345,6 +371,79 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       throw new AppError('PERM-003', { message: "You can't disable your own account." });
     }
     return reply.send(await admin.patchUser(u, id, patchUserSchema.parse(req.body)));
+  });
+
+  app.delete('/api/admin/users/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'users.manage');
+    const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
+    await admin.deleteUser(u, id);
+    return reply.send({ ok: true });
+  });
+
+  app.get('/api/admin/metrics', async (req, reply) => {
+    need(req, 'admin.metrics');
+    const m = ctx.metrics.snapshot();
+    const mem = process.memoryUsage();
+    const mb = (b: number) => Math.round((b / 1048576) * 10) / 10;
+    const nowMs = ctx.now().getTime();
+    const sess = ctx.db
+      .prepare(
+        'SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS u FROM sessions WHERE revoked = 0 AND last_seen_at > ?',
+      )
+      .get(nowMs - 12 * 3600_000) as { n: number; u: number };
+    const online = ctx.db
+      .prepare(
+        'SELECT COUNT(DISTINCT user_id) AS u FROM sessions WHERE revoked = 0 AND last_seen_at > ?',
+      )
+      .get(nowMs - 5 * 60_000) as { u: number };
+    const pages = ctx.db.pragma('page_count', { simple: true }) as number;
+    const pageSize = ctx.db.pragma('page_size', { simple: true }) as number;
+    const s = engine.syncStatus();
+    const body: MetricsResponse = {
+      at: new Date().toISOString(),
+      uptime_s: Math.round((Date.now() - ctx.startedAt) / 1000),
+      process: {
+        rss_mb: mb(mem.rss),
+        heap_used_mb: mb(mem.heapUsed),
+        heap_total_mb: mb(mem.heapTotal),
+        event_loop_lag_ms: m.event_loop_lag_ms,
+        node: process.version,
+        pid: process.pid,
+      },
+      http: {
+        since: m.since,
+        requests: m.requests,
+        per_minute: m.per_minute,
+        errors_4xx: m.errors_4xx,
+        errors_5xx: m.errors_5xx,
+        latency_ms: m.latency_ms,
+        by_route: m.by_route,
+        by_code: m.by_code,
+        last_minutes: m.last_minutes,
+      },
+      sessions: { active: sess.n, users_online: online.u },
+      sse: { clients: bus.subscriberCount },
+      sheets: {
+        mode: state.mode,
+        sync: s.state,
+        outbox_pending: s.pending,
+        last_read_at: s.last_read_at,
+        last_write_at: s.last_write_at,
+        calls: m.sheets.calls,
+        failures: m.sheets.failures,
+        latency_ms: m.sheets.latency_ms,
+        budget_used_last_minute: engine.budget.used(),
+        budget_limit: engine.budget.max,
+      },
+      db: {
+        size_mb: mb(pages * pageSize),
+        gross_rows: (ctx.db.prepare('SELECT COUNT(*) AS n FROM gross_daily').get() as { n: number })
+          .n,
+        events_pending: s.pending,
+      },
+      archive: ctx.daily.archiveStatus(),
+    };
+    return reply.send(body);
   });
 
   app.post('/api/admin/mode', { config: mutLimit }, async (req, reply) => {

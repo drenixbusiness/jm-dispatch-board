@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   canEditTruckRow,
+  editableFields,
   COUNTER_FILTERS,
   COUNTER_LABELS,
   computeCounters,
@@ -118,7 +119,8 @@ export function BoardPage() {
           groups={live.board.groups}
           planReachValue={live.board.plan_reach}
           canEditRow={canEdit}
-          allowUpcoming={me.user.role !== 'dispatch'}
+          editableFields={editableFields(me.user)}
+          allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
           cells={live.cells}
           flashes={live.flashes}
           remote={live.remote}

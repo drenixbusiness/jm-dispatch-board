@@ -24,6 +24,7 @@ export function sendError(
   extra: { message?: string; current?: unknown; field?: string; max?: number } = {},
 ): FastifyReply {
   const http = ERRORS[code].http ?? 500;
+  req.errorCode = code;
   const message = extra.message ?? uiText(code, { max: extra.max, requestId: req.id });
   return reply.status(http).send({
     error: {
@@ -165,8 +166,26 @@ export async function buildApp(
     return sendError(reply, req, 'SYS-001');
   });
 
+  // Metrics: every finished request (the SSE stream is counted, but not as latency).
+  app.addHook('onResponse', async (req, reply) => {
+    const route = req.routeOptions.url;
+    if (!route) return; // static files and 404s of unknown paths
+    if (route === '/api/stream') return;
+    ctx.metrics.request(
+      `${req.method} ${route}`,
+      reply.statusCode,
+      reply.elapsedTime,
+      req.errorCode,
+    );
+  });
+
   // Auth + CSRF for /api (except public routes)
   const PUBLIC = new Set(['/api/health', '/api/auth/login']);
+  const READ_ONLY_OK = new Set([
+    '/api/auth/logout',
+    '/api/auth/change-password',
+    '/api/alerts/:id/ack',
+  ]);
   const MUST_CHANGE_OK = new Set(['/api/auth/me', '/api/auth/change-password', '/api/auth/logout']);
   app.addHook('preHandler', async (req, reply) => {
     const url = req.routeOptions.url ?? '';
@@ -199,6 +218,9 @@ export async function buildApp(
     }
     if (user.must_change_password && !MUST_CHANGE_OK.has(url))
       return sendError(reply, req, 'AUTH-005');
+    // Restricted (view-only) accounts: no changes, except their own sign-in and alert acks.
+    if (user.read_only && MUTATING.has(req.method) && !READ_ONLY_OK.has(url))
+      return sendError(reply, req, 'PERM-004');
   });
 
   await registerRoutes(app, ctx);

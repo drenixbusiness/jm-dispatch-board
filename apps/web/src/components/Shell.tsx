@@ -4,6 +4,8 @@ import {
   Bell,
   CalendarClock,
   DollarSign,
+  Gauge,
+  History,
   LayoutGrid,
   LogOut,
   Monitor,
@@ -12,6 +14,7 @@ import {
   Settings2,
   Sun,
   Truck,
+  Users,
 } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { NavLink, useNavigate, useSearchParams } from 'react-router-dom';
@@ -91,6 +94,7 @@ function Sidebar() {
     else counts.set(t.dispatcher_id, (counts.get(t.dispatcher_id) ?? 0) + 1);
   }
   const isAdmin = can(me.user.role, 'admin.details');
+  const isCeoView = can(me.user.role, 'ceo.dashboard');
 
   return (
     <aside className="glass m-3 mr-0 flex w-[232px] shrink-0 flex-col rounded-[18px] p-3">
@@ -119,7 +123,7 @@ function Sidebar() {
           }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') (e.target as HTMLInputElement).blur();
-            if (e.key === 'Enter') navigate({ pathname: '/', search: params.toString() });
+            if (e.key === 'Enter') navigate({ pathname: '/board', search: params.toString() });
           }}
           placeholder="Search driver, unit, load…"
           aria-label="Search"
@@ -130,7 +134,12 @@ function Sidebar() {
         </kbd>
       </label>
       <nav className="flex flex-col gap-0.5">
-        <NavItem to="/" icon={<LayoutGrid size={15} />} count={board?.counters.total}>
+        {isCeoView && (
+          <NavItem to="/dashboard" icon={<Gauge size={15} />}>
+            Dashboard
+          </NavItem>
+        )}
+        <NavItem to="/board" icon={<LayoutGrid size={15} />} count={board?.counters.total}>
           Board
         </NavItem>
         <NavItem to="/yesterday" icon={<CalendarClock size={15} />}>
@@ -139,6 +148,16 @@ function Sidebar() {
         <NavItem to="/gross" icon={<DollarSign size={15} />}>
           Gross
         </NavItem>
+        {isCeoView && (
+          <>
+            <NavItem to="/gross/history" icon={<History size={15} />}>
+              Gross history
+            </NavItem>
+            <NavItem to="/fleet" icon={<Users size={15} />}>
+              Drivers
+            </NavItem>
+          </>
+        )}
         <NavItem to="/alerts" icon={<Bell size={15} />}>
           Alerts
         </NavItem>
@@ -155,7 +174,7 @@ function Sidebar() {
         {groups.map((g) => (
           <button
             key={g.dispatcher_id}
-            onClick={() => navigate(`/?group=${g.dispatcher_id}`)}
+            onClick={() => navigate(`/board?group=${g.dispatcher_id}`)}
             className={`focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-1 text-left text-[13px] hover:bg-accent-soft/60 ${
               me.user.dispatcher_id === g.dispatcher_id ? 'font-medium text-text' : 'text-text-2'
             }`}
@@ -166,7 +185,7 @@ function Sidebar() {
           </button>
         ))}
         <button
-          onClick={() => navigate('/?group=UPCOMING')}
+          onClick={() => navigate('/board?group=UPCOMING')}
           className="focus-ring flex items-center gap-2 rounded-[9px] px-2.5 py-1 text-left text-[13px] text-text-2 hover:bg-accent-soft/60"
         >
           <span className="inline-block size-[13px] rounded-full border border-dashed border-muted" />

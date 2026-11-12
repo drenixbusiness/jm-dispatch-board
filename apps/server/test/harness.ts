@@ -21,6 +21,7 @@ export const IDS = {
   board: 'board-sheet-0001',
   users: 'users-sheet-0001',
   logs: 'logs-sheet-00001',
+  archive: 'archive-sheet-001',
 };
 
 /** 10 trucks: D1 x4, D2 x3, D3 x1, 2 upcoming. */

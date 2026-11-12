@@ -11,7 +11,7 @@ jm() { sudo -u jm-board bash -c "set -a; . /etc/jm-board/env; set +a; node apps/
 
 ## Before you start
 
-- [ ] `/etc/jm-board/env` has the three sheet IDs, `ADMIN_EMAIL`, `APP_ORIGIN=https://dispatch.joshua-llc.com`, `DATA_DIR=/var/lib/jm-board`, `NODE_ENV=production`.
+- [ ] `/etc/jm-board/env` has `SHEET_GROSS_ARCHIVE_ID` (the existing Gross history spreadsheet, shared with the service account as Editor) and the three sheet IDs, `ADMIN_EMAIL`, `APP_ORIGIN=https://dispatch.joshua-llc.com`, `DATA_DIR=/var/lib/jm-board`, `NODE_ENV=production`.
 - [ ] `/etc/jm-board/sa.json` exists, `chmod 600`, owner `jm-board`. The service account `jm-board-sync@jm-board-514018.iam.gserviceaccount.com` is **Editor** on all three spreadsheets.
 - [ ] Add the missing source files to the repo: `docs/original-sheet.txt` and `design/` (see REPORT.md). Run `npm test` again: the real 6 Nov counter test runs automatically once the export is there.
 
@@ -77,7 +77,18 @@ jm() { sudo -u jm-board bash -c "set -a; . /etc/jm-board/env; set +a; node apps/
 - [ ] Yesterday, validation, Gross and every technical tab: blocked for everyone except the service account and the owner.
 - [ ] Staff have no access to the spreadsheets at all (sharing settings: only the service account and the owner email).
 
-## 10. Backups and rollback
+## 10. Gross per dispatcher, archive, CEO and admin pages
+
+- [ ] `jm setup-sheets` prints `Gross archive: reachable` and, on an existing install, `header extended` for Users and Gross_Daily.
+- [ ] A dispatcher opens Gross: only their own group has input fields; other groups are visible but locked.
+- [ ] An updater (with groups ticked in Admin → Users) can change Status, ETA, Notes of those groups only; Gross is view only.
+- [ ] A view-only account sees everything and every change is refused (PERM-004).
+- [ ] After the first Monday 00:00 CT: the history spreadsheet has a new first tab `MM.DD.YYYY - MM.DD.YYYY` with last week; the old tabs are untouched. The dispatcher can no longer change that week (PERM-005).
+- [ ] An admin changes a value in last week: within a minute the archive tab shows it.
+- [ ] CEO signs in and lands on the Dashboard; the numbers match the Gross page (week, month, plan counts). Gross history filters and CSV work. Drivers page: add a driver on a new truck for a dispatcher; it appears on the board as RE-UPDATE.
+- [ ] Admin → Metrics shows NORMAL, synced, memory under 450 MB.
+
+## 11. Backups and rollback
 
 - [ ] `sudo systemctl start jm-board-backup.service` → a file in `/var/lib/jm-board/backups/`.
 - [ ] Do a second release, then `sudo /opt/jm-board/current/deploy/rollback.sh` → the previous release runs and `/health` answers.

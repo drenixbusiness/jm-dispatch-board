@@ -127,3 +127,26 @@ sudo /opt/jm-board/current/deploy/rollback.sh
 ## 8. Google quota
 
 The board makes at most 30 write calls per minute (Google allows 60), shared by the writer, logs, snapshots and rebuilds. One write call carries up to 200 changes.
+
+## 9. Weekly Gross archive
+
+- Every Monday 00:00 Central the board writes last week's Gross to a new tab `MM.DD.YYYY - MM.DD.YYYY` in the history spreadsheet (`SHEET_GROSS_ARCHIVE_ID` in `/etc/jm-board/env`; share that file with the service account as **Editor**). Without the variable the archive is off.
+- After that, dispatchers can no longer change the closed week (PERM-005). An admin or the CEO can; the archive tab of that week is written again within a minute.
+- Admin → _Metrics_ → _Gross archive_ shows the last archived week. A failed write is retried automatically and logged as SYNC-003 (`gross.archive`).
+- The board never edits tabs it did not create. If someone made a tab with the same name by hand, the board writes `<name> (board)`.
+
+🇺🇿 _Har dushanba 00:00 (Central) o'tgan haftaning Gross ma'lumoti tarix fayliga yangi varaq bo'lib yoziladi. Shundan keyin dispetcher o'tgan haftani o'zgartira olmaydi; admin yoki CEO o'zgartirsa, arxiv varag'i qayta yoziladi._
+
+## 10. Roles, view-only and blocked accounts
+
+| Code     | Meaning                                                     | What to do                                                   |
+| -------- | ----------------------------------------------------------- | ------------------------------------------------------------ |
+| PERM-004 | The account is view-only (restricted)                       | Admin → Users → Edit → untick "View-only" if it should edit. |
+| PERM-005 | A dispatcher tried to change a closed (archived) Gross week | An admin or the CEO makes the correction.                    |
+
+- **Block** = cannot sign in (sessions end at once). **View-only** = can sign in and look. **Delete** = the row is removed from the Users sheet; prefer Block.
+- Updaters change Status, ETA and Notes only, and only for the groups ticked on their account.
+
+## 11. Metrics
+
+Admin → _Metrics_ (admin role): server mode and sync, memory against the 450 MB limit, requests per minute, latency (p50/p95/p99, per route), 4xx/5xx and error codes, Google Sheets calls and their latency, the write budget, users online, live streams, event loop delay, database size. Counters reset when the server restarts; details stay in the logs (section 2).

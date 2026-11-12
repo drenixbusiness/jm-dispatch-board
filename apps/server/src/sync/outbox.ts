@@ -13,7 +13,7 @@ export type CellWrite =
       kind: 'gross';
       work_day: string;
       truck_id: string;
-      /** Full Gross_Daily row (A..H) as it should be after this change. */
+      /** Full Gross_Daily row (A..J) as it should be after this change. */
       row: (CellValue | null)[];
     };
 

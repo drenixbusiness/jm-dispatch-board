@@ -76,6 +76,7 @@ import {
   parseShifts,
   parseStatuses,
   parseToday,
+  parseGrossDaily,
   parseTrucks,
   parseUsers,
   str,
@@ -89,6 +90,8 @@ export interface SheetIds {
   board: string;
   users: string;
   logs: string;
+  /** Gross history spreadsheet (weekly archive tabs). Undefined: archive off. */
+  archive?: string;
 }
 
 export interface SyncDeps {
@@ -1120,6 +1123,44 @@ export class SyncEngine {
     });
     this.grossRowMap = map;
     this.grossRowMapFresh = true;
+  }
+
+  private grossRestoreChecked = false;
+
+  /**
+   * SQLite lost (or a new install with history in the Sheet): Gross_Daily rows come back from
+   * the Sheet. Runs once per start, only when the gross table is empty. Returns rows restored.
+   */
+  async restoreGrossIfEmpty(): Promise<number> {
+    if (this.grossRestoreChecked) return 0;
+    const n = (this.db.prepare('SELECT COUNT(*) AS n FROM gross_daily').get() as { n: number }).n;
+    if (n > 0) {
+      this.grossRestoreChecked = true;
+      return 0;
+    }
+    const res = await this.call(
+      this.client.spreadsheets.values.get({
+        spreadsheetId: this.ids.board,
+        range: `${q(TABS.grossDaily)}!A:J`,
+        valueRenderOption: 'UNFORMATTED_VALUE',
+      }),
+      'gross restore',
+    );
+    const rows = parseGrossDaily((res.data.values ?? []) as CellValue[][]);
+    const ins = this.db.prepare(
+      `INSERT OR REPLACE INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver)
+       VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver)`,
+    );
+    this.db.transaction(() => rows.forEach((r) => ins.run(r)))();
+    this.grossRestoreChecked = true;
+    if (rows.length > 0) {
+      this.log.info(
+        'gross.restore',
+        `Gross_Daily varag'idan ${rows.length} ta qator SQLite ga tiklandi.`,
+        { upload: true },
+      );
+    }
+    return rows.length;
   }
 
   // ------------------------------------------------------------------ rebuild

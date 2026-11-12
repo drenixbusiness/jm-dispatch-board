@@ -1,32 +1,31 @@
 /**
- * Admin (admin/ceo): Users, Reference data, Sync and logs, Mode.
+ * Admin (admin/ceo): Users, Metrics (admin), Reference data, Sync and logs, Mode.
  */
-import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import {
-  BUSINESS_TZ,
-  formatStamp,
-  ROLES,
-  SHIFT_TEAMS,
-  type Dispatcher,
-  type PublicUser,
-  type Role,
-} from '@jm/shared';
+import { BUSINESS_TZ, can, formatStamp, SHIFT_TEAMS } from '@jm/shared';
+import { useSearchParams } from 'react-router-dom';
+import { Modal } from '../components/Modal';
 import { TopBar } from '../components/Shell';
+import { MetricsTab } from './AdminMetrics';
+import { useDispatchers, UsersTab } from './AdminUsers';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
 import { useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 
-type Tab = 'users' | 'ref' | 'sync' | 'mode';
+type Tab = 'users' | 'ref' | 'sync' | 'mode' | 'metrics';
 
 export function AdminPage() {
-  const [tab, setTab] = useState<Tab>('users');
+  const me = useMe();
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab | null) ?? 'users';
+  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   const tabs: [Tab, string][] = [
     ['users', 'Users'],
+    ...(can(me.user.role, 'admin.metrics') ? ([['metrics', 'Metrics']] as [Tab, string][]) : []),
     ['ref', 'Reference data'],
     ['sync', 'Sync and logs'],
     ['mode', 'Mode'],
@@ -51,261 +50,12 @@ export function AdminPage() {
       </TopBar>
       <div className="m-3 flex min-h-0 flex-1 flex-col overflow-auto">
         {tab === 'users' && <UsersTab />}
+        {tab === 'metrics' && can(me.user.role, 'admin.metrics') && <MetricsTab />}
         {tab === 'ref' && <RefTab />}
         {tab === 'sync' && <SyncTab />}
         {tab === 'mode' && <ModeTab />}
       </div>
     </>
-  );
-}
-
-function Modal({
-  open,
-  onOpenChange,
-  title,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content panel">
-          <Dialog.Title className="mb-3 font-serif text-[18px]">{title}</Dialog.Title>
-          <Dialog.Description className="sr-only">{title}</Dialog.Description>
-          {children}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function OneTimePassword({ pw, onDone }: { pw: string; onDone: () => void }) {
-  const toast = useToast();
-  return (
-    <div>
-      <p className="mb-2 text-text-2">
-        Give this temporary password to the user. It is shown only once; they must change it at
-        first sign-in.
-      </p>
-      <div
-        className="mono mb-4 flex items-center justify-between rounded-[10px] border border-line bg-surface-2 px-3 py-2 text-[15px] select-all"
-        data-testid="temp-password"
-      >
-        {pw}
-        <button
-          className="btn btn-sm"
-          onClick={() => {
-            void navigator.clipboard?.writeText(pw);
-            toast({ title: 'Copied', tone: 'ok' });
-          }}
-        >
-          <Copy size={13} /> Copy
-        </button>
-      </div>
-      <button className="btn btn-primary w-full justify-center" onClick={onDone}>
-        Done
-      </button>
-    </div>
-  );
-}
-
-function useDispatchers() {
-  return useQuery({
-    queryKey: ['ref', 'dispatchers'],
-    queryFn: () => api<{ items: Dispatcher[] }>('GET', '/ref/dispatchers'),
-  });
-}
-
-function UsersTab() {
-  const me = useMe();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const users = useQuery({
-    queryKey: ['admin', 'users'],
-    queryFn: () => api<{ items: PublicUser[] }>('GET', '/admin/users'),
-  });
-  const disp = useDispatchers();
-  const [creating, setCreating] = useState(false);
-  const [pw, setPw] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    username: '',
-    display_name: '',
-    role: 'dispatch' as Role,
-    dispatcher_id: '',
-  });
-  const [err, setErr] = useState<string | null>(null);
-
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['admin', 'users'] });
-  const patch = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
-      api<{ user: PublicUser; temp_password?: string }>('PATCH', `/admin/users/${id}`, body),
-    onSuccess: (r) => {
-      refresh();
-      if (r.temp_password) setPw(r.temp_password);
-      else toast({ title: 'Saved', tone: 'ok' });
-    },
-    onError: (e) => toast({ title: 'Not saved', description: errorText(e), tone: 'error' }),
-  });
-
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    try {
-      const r = await api<{ user: PublicUser; temp_password: string }>('POST', '/admin/users', {
-        username: form.username.trim().toLowerCase(),
-        display_name: form.display_name.trim(),
-        role: form.role,
-        dispatcher_id: form.role === 'dispatch' ? form.dispatcher_id || null : null,
-      });
-      setPw(r.temp_password);
-      setForm({ username: '', display_name: '', role: 'dispatch', dispatcher_id: '' });
-      refresh();
-    } catch (x) {
-      setErr(errorText(x));
-    }
-  };
-
-  if (users.isLoading) return <Loading />;
-  if (users.error) return <ErrorState error={users.error} />;
-  return (
-    <div className="panel">
-      <div className="flex items-center justify-between p-3">
-        <div className="font-medium">{users.data?.items.length} users</div>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>
-          <Plus size={14} /> New user
-        </button>
-      </div>
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Username</th>
-            <th>Name</th>
-            <th>Role</th>
-            <th>Group</th>
-            <th>Status</th>
-            <th>Last sign-in (CT)</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {users.data?.items.map((u) => (
-            <tr key={u.user_id} data-user={u.username}>
-              <td className="mono">{u.username}</td>
-              <td>{u.display_name}</td>
-              <td className="capitalize">{u.role}</td>
-              <td>
-                {disp.data?.items.find((d) => d.dispatcher_id === u.dispatcher_id)?.label ?? '—'}
-              </td>
-              <td>
-                {u.active ? (
-                  u.must_change_password ? (
-                    <span className="text-warn">Must change password</span>
-                  ) : (
-                    <span className="text-ok">Active</span>
-                  )
-                ) : (
-                  <span className="text-muted">Disabled</span>
-                )}
-              </td>
-              <td className="mono text-muted">
-                {u.last_login_at ? formatStamp(new Date(u.last_login_at), BUSINESS_TZ) : '—'}
-              </td>
-              <td className="whitespace-nowrap text-right">
-                <button
-                  className="btn btn-sm"
-                  onClick={() => patch.mutate({ id: u.user_id, body: { reset_password: true } })}
-                >
-                  Reset password
-                </button>{' '}
-                {u.user_id !== me.user.user_id && (
-                  <button
-                    className={`btn btn-sm ${u.active ? 'btn-danger' : ''}`}
-                    onClick={() => patch.mutate({ id: u.user_id, body: { active: !u.active } })}
-                  >
-                    {u.active ? 'Disable' : 'Enable'}
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <Modal
-        open={creating || pw !== null}
-        onOpenChange={(o) => !o && (setCreating(false), setPw(null))}
-        title={pw ? 'Temporary password' : 'New user'}
-      >
-        {pw ? (
-          <OneTimePassword pw={pw} onDone={() => (setPw(null), setCreating(false))} />
-        ) : (
-          <form onSubmit={create} className="flex flex-col gap-3">
-            {err && (
-              <div className="rounded-[10px] bg-danger-soft px-3 py-2 text-danger" role="alert">
-                {err}
-              </div>
-            )}
-            <label>
-              <span className="label">Username (lowercase, 3-32)</span>
-              <input
-                className="input"
-                required
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-              />
-            </label>
-            <label>
-              <span className="label">Display name</span>
-              <input
-                className="input"
-                required
-                value={form.display_name}
-                onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-              />
-            </label>
-            <label>
-              <span className="label">Role</span>
-              <select
-                className="input"
-                value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {form.role === 'dispatch' && (
-              <label>
-                <span className="label">Dispatcher group</span>
-                <select
-                  className="input"
-                  required
-                  value={form.dispatcher_id}
-                  onChange={(e) => setForm({ ...form, dispatcher_id: e.target.value })}
-                >
-                  <option value="">Choose…</option>
-                  {disp.data?.items.map((d) => (
-                    <option key={d.dispatcher_id} value={d.dispatcher_id}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <button className="btn btn-primary justify-center" type="submit">
-              Create user
-            </button>
-          </form>
-        )}
-      </Modal>
-    </div>
   );
 }
 

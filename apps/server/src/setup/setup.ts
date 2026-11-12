@@ -8,6 +8,7 @@ import { businessDay, STATUS_COLORS, STATUSES } from '@jm/shared';
 import type { CellValue, Schema$Request, SheetsClient } from '../sheets/client.js';
 import {
   BOARD_TAB_ORDER,
+  colLetter,
   HEADERS,
   logsTabName,
   q,
@@ -196,6 +197,17 @@ export async function setupBoard(
         },
       });
       out(`${t}: header${seed.length ? ` + ${seed.length} seed row(s)` : ''}`);
+    } else if (isOlderHeader(existing, header)) {
+      // Columns added in a later release: append them to the header, data is kept.
+      const add = header.slice(existing.length);
+      content.push({
+        updateCells: {
+          start: { sheetId, rowIndex: 0, columnIndex: existing.length },
+          rows: [strCells([...add])],
+          fields: 'userEnteredValue',
+        },
+      });
+      out(`${t}: header extended with ${add.join(', ')}`);
     } else if (existing.slice(0, header.length).join('|') !== header.join('|')) {
       out(
         `WARNING ${t}: header differs from the expected one; left unchanged. Expected: ${header.join(', ')}`,
@@ -490,6 +502,28 @@ export async function applyProtections(
   await run(client, boardId, reqs, { ...opts, reset: false, now: undefined }, out, 'protections');
 }
 
+/** The sheet has the header of an earlier release: a strict prefix of the current one. */
+export function isOlderHeader(existing: readonly string[], header: readonly string[]): boolean {
+  const e = [...existing];
+  while (e.length > 0 && String(e[e.length - 1]).trim() === '') e.pop();
+  return (
+    e.length > 0 && e.length < header.length && e.every((h, i) => String(h).trim() === header[i])
+  );
+}
+
+/**
+ * Gross history spreadsheet (optional): only checks that the service account can open it.
+ * The board adds one tab per finished week and never changes the existing tabs.
+ */
+export async function checkArchive(
+  client: SheetsClient,
+  archiveId: string,
+  out: Out,
+): Promise<void> {
+  const tabs = await meta(client, archiveId);
+  out(`Gross archive: reachable, ${tabs.size} existing tab(s) are left as they are`);
+}
+
 /** Users spreadsheet: the Users tab with its header. */
 export async function setupUsers(
   client: SheetsClient,
@@ -542,6 +576,23 @@ export async function setupSimple(
     spreadsheetId: id,
     range: `${q(title)}!A1:Z1`,
   });
+  const existing = ((res.data.values ?? [])[0] ?? []).map(String);
+  if (existing.length > 0 && isOlderHeader(existing, header)) {
+    const add = header.slice(existing.length);
+    if (opts.dryRun) {
+      out(`[dry-run] ${title}: add header columns ${add.join(', ')}`);
+      return;
+    }
+    await client.spreadsheets.values.batchUpdate({
+      spreadsheetId: id,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: [{ range: `${q(title)}!${colLetter(existing.length)}1`, values: [add] }],
+      },
+    });
+    out(`${title}: header extended with ${add.join(', ')}`);
+    return;
+  }
   if ((res.data.values ?? []).length === 0) {
     if (opts.dryRun) {
       out(`[dry-run] ${title}: write header`);

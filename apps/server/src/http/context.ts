@@ -10,6 +10,8 @@ import type { Sessions, Session } from '../auth/sessions.js';
 import type { Lockout } from '../auth/lockout.js';
 import type { SyncEngine } from '../sync/engine.js';
 import type { DailyJobs } from '../sync/daily.js';
+import type { Metrics } from '../core/metrics.js';
+import type { Insights } from '../core/insights.js';
 
 export interface HttpConfig {
   appOrigin: string;
@@ -37,6 +39,10 @@ export interface AppContext {
   sessions: Sessions;
   lockout: Lockout;
   daily: DailyJobs;
+  metrics: Metrics;
+  insights: Insights;
+  /** The server clock (a fixed clock in tests). */
+  now: () => Date;
   startedAt: number;
   /** Set during graceful shutdown: refuse writes. */
   shuttingDown: boolean;
@@ -47,5 +53,7 @@ declare module 'fastify' {
     user?: UserRecord;
     session?: Session;
     sessionToken?: string;
+    /** Error code sent with the response (for metrics). */
+    errorCode?: string;
   }
 }

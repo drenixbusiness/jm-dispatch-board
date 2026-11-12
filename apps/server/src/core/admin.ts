@@ -459,6 +459,7 @@ export class AdminService {
   private writeUser(u: UserRecord): Promise<void> {
     const row: CellValue[] = HEADERS.Users.map((h) => {
       const v = u[h as keyof UserRecord];
+      if (Array.isArray(v)) return v.join(',');
       if (typeof v === 'boolean') return B(v);
       return v === null || v === undefined ? '' : String(v);
     });
@@ -469,6 +470,44 @@ export class AdminService {
     if (role !== 'dispatch') return null;
     if (!dispatcherId || !this.st.dispatcher(dispatcherId)) throw new AppError('VAL-004');
     return dispatcherId;
+  }
+
+  /** Update role: the dispatcher groups the updater looks after (all must exist). */
+  private checkDispatcherIds(role: Role, ids: readonly string[] | undefined): string[] {
+    if (role !== 'update') return [];
+    const list = [...new Set(ids ?? [])];
+    if (list.some((id) => !this.st.dispatcher(id)))
+      throw new AppError('VAL-004', { field: 'dispatcher_ids', message: 'Unknown dispatcher.' });
+    return list;
+  }
+
+  /**
+   * Guards for changing another account: nobody blocks, restricts, demotes or deletes themselves,
+   * only a CEO changes a CEO account, and the last active admin/CEO stays.
+   */
+  private guardTarget(
+    actor: Actor,
+    target: UserRecord,
+    change: { removesAccess: boolean; selfAllowed?: boolean },
+  ): void {
+    if (target.role === 'ceo' && actor.role !== 'ceo')
+      throw new AppError('PERM-003', { message: 'Only a CEO can change a CEO account.' });
+    if (!change.removesAccess) return;
+    if (target.user_id === actor.user_id && !change.selfAllowed)
+      throw new AppError('PERM-003', { message: "You can't do this to your own account." });
+    if (target.role === 'admin' || target.role === 'ceo') {
+      const others = [...this.st.users.values()].filter(
+        (u) =>
+          u.user_id !== target.user_id &&
+          u.active &&
+          !u.read_only &&
+          (u.role === 'admin' || u.role === 'ceo'),
+      );
+      if (others.length === 0)
+        throw new AppError('PERM-003', {
+          message: 'This is the last active admin account. Create another admin first.',
+        });
+    }
   }
 
   async createUser(
@@ -491,7 +530,9 @@ export class AdminService {
       password_hash: await hashPassword(pw),
       role: input.role,
       dispatcher_id: this.checkDispatcher(input.role, input.dispatcher_id),
+      dispatcher_ids: this.checkDispatcherIds(input.role, input.dispatcher_ids),
       active: true,
+      read_only: input.read_only ?? false,
       must_change_password: true,
       created_at: now,
       updated_at: now,
@@ -515,15 +556,34 @@ export class AdminService {
     const cur = this.st.userById(userId);
     if (!cur) throw new AppError('VAL-004');
     const role = input.role ?? cur.role;
+    const demoted = role !== cur.role && (cur.role === 'admin' || cur.role === 'ceo');
+    this.guardTarget(actor, cur, {
+      removesAccess: input.active === false || input.read_only === true || demoted,
+    });
+    if (role === 'ceo' && cur.role !== 'ceo' && actor.role !== 'ceo')
+      throw new AppError('PERM-003', { message: 'Only a CEO can make a CEO account.' });
+    if (input.username !== undefined && input.username !== cur.username) {
+      if (this.st.users.has(input.username))
+        throw new AppError('VAL-002', {
+          field: 'username',
+          message: 'This username is already taken.',
+        });
+    }
     const next: UserRecord = {
       ...cur,
+      ...(input.username !== undefined ? { username: input.username } : {}),
       ...(input.display_name !== undefined ? { display_name: cleanText(input.display_name) } : {}),
       role,
       dispatcher_id: this.checkDispatcher(
         role,
         input.dispatcher_id !== undefined ? input.dispatcher_id : cur.dispatcher_id,
       ),
+      dispatcher_ids: this.checkDispatcherIds(
+        role,
+        input.dispatcher_ids !== undefined ? input.dispatcher_ids : cur.dispatcher_ids,
+      ),
       ...(input.active !== undefined ? { active: input.active } : {}),
+      ...(input.read_only !== undefined ? { read_only: input.read_only } : {}),
       updated_at: this.now().toISOString(),
     };
     let temp: string | undefined;
@@ -533,6 +593,7 @@ export class AdminService {
       next.must_change_password = true;
     }
     await this.writeUser(next);
+    if (next.username !== cur.username) this.st.users.delete(cur.username);
     this.st.users.set(next.username, next);
     if (!next.active || input.reset_password || input.role !== undefined)
       this.d.sessions.revokeAllForUser(next.user_id);
@@ -555,6 +616,29 @@ export class AdminService {
       },
     );
     return { user: this.publicUser(next), ...(temp ? { temp_password: temp } : {}) };
+  }
+
+  /**
+   * Delete an account for good: its row in the Users sheet is cleared and its sessions end.
+   * (Blocking with active=false keeps the account and its history; prefer it.)
+   */
+  async deleteUser(actor: Actor, userId: string): Promise<void> {
+    const cur = this.st.userById(userId);
+    if (!cur) throw new AppError('VAL-004');
+    this.guardTarget(actor, cur, { removesAccess: true });
+    await this.d.ops.upsertRow(
+      this.d.engine.ids.users,
+      TABS.users,
+      cur.user_id,
+      HEADERS.Users.map(() => ''),
+    );
+    this.st.users.delete(cur.username);
+    this.d.sessions.revokeAllForUser(cur.user_id);
+    this.audit(actor, 'user', cur.user_id, 'deleted', `${cur.username} (${cur.role})`, '');
+    this.d.log.info('admin.user_delete', `Foydalanuvchi o'chirildi: ${cur.username}.`, {
+      actor: actor.username,
+      upload: true,
+    });
   }
 
   /** The user changes their own password (also the forced change at first login). */

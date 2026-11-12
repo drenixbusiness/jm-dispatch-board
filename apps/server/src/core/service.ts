@@ -3,12 +3,14 @@
  * transaction (outbox events + row state + idempotency record), then memory, then SSE.
  */
 import {
+  businessDay,
+  checkGrossEdit,
   checkTruckEdit,
+  mondayOf,
   ERRORS,
   uiText,
   validateGross,
   validateTruckChanges,
-  can,
   type ErrorCode,
   type GrossDaily,
   type GrossPutInput,
@@ -41,7 +43,8 @@ export interface PatchResult {
   body: { row: TruckRow; warnings: { code: ErrorCode; message: string }[] };
 }
 
-type Actor = Pick<UserRecord, 'user_id' | 'username' | 'role' | 'dispatcher_id'>;
+type Actor = Pick<UserRecord, 'user_id' | 'username' | 'role' | 'dispatcher_id'> &
+  Partial<Pick<UserRecord, 'dispatcher_ids' | 'read_only'>>;
 
 export class BoardService {
   constructor(
@@ -155,14 +158,14 @@ export class BoardService {
   ): { status: number; body: GrossDaily } {
     const cached = this.cachedResponse(input.request_id);
     if (cached) return cached as { status: number; body: GrossDaily };
-    if (!can(actor.role, 'gross.edit')) throw new AppError('PERM-003');
+    const truck = this.state.ref.trucks.find((t) => t.truck_id === truckId);
+    const live = this.state.rows.get(truckId);
+    if (!truck && !live) throw new AppError('VAL-004');
+    const group = this.state.grossGroupOf(truckId);
+    const thisMonday = mondayOf(businessDay(this.now()));
+    const perm = checkGrossEdit(actor, group, day, thisMonday);
+    if (perm) throw new AppError(perm);
     if (this.state.mode === 'SHEET') throw new AppError('MODE-001');
-    if (
-      !this.state.ref.trucks.some((t) => t.truck_id === truckId) &&
-      !this.state.rows.has(truckId)
-    ) {
-      throw new AppError('VAL-004');
-    }
     const v = validateGross(input);
     if (!v.ok) throw new AppError(v.code, { max: v.max, field: v.field });
 
@@ -179,6 +182,9 @@ export class BoardService {
       load_ref: v.value.load_ref !== undefined ? v.value.load_ref : (prev?.load_ref ?? ''),
       updated_by: actor.username,
       updated_at: at.toISOString(),
+      // History keeps who the truck belonged to when the entry was first made.
+      dispatcher_id: prev ? prev.dispatcher_id : group,
+      driver: prev?.driver || (live?.driver ?? ''),
     };
     const fields = (['amount', 'miles', 'day_status', 'load_ref'] as const).filter(
       (f) => String(prev?.[f] ?? '') !== String(next[f] ?? ''),
@@ -192,17 +198,23 @@ export class BoardService {
       next.load_ref,
       next.updated_by,
       next.updated_at,
+      next.dispatcher_id ?? '',
+      next.driver,
     ];
     this.db.transaction(() => {
       if (fields.length > 0) {
         this.db
           .prepare(
-            `INSERT INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at)
-             VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at)
+            `INSERT INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver)
+             VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver)
              ON CONFLICT(work_day, truck_id) DO UPDATE SET amount=excluded.amount, miles=excluded.miles,
-             day_status=excluded.day_status, load_ref=excluded.load_ref, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+             day_status=excluded.day_status, load_ref=excluded.load_ref, updated_by=excluded.updated_by,
+             updated_at=excluded.updated_at, dispatcher_id=excluded.dispatcher_id, driver=excluded.driver`,
           )
           .run(next);
+        // A change to an archived week: its archive tab is written again.
+        if (day < thisMonday)
+          this.db.prepare('UPDATE gross_archive SET dirty = 1 WHERE week = ?').run(mondayOf(day));
         fields.forEach((f, i) =>
           enqueue(this.db, {
             event: makeEvent({

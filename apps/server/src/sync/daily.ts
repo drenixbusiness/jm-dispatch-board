@@ -12,6 +12,7 @@ import {
   formatDayUS,
   formatMoney,
   formatPhone,
+  archiveTabName,
   grossStats,
   mondayOf,
   parseDay,
@@ -357,10 +358,15 @@ export class DailyJobs {
 
   // ---------------------------------------------------------------- gross
 
+  /**
+   * Weekly Gross view. For past weeks a truck is shown in the group it belonged to when the
+   * entries were made, and trucks that left the board since then are still listed.
+   */
   grossWeek(monday: string, entries: GrossDaily[]) {
     const st = this.engine.state;
     const days = weekDays(monday);
     const plan = st.planReach();
+    const historic = monday < mondayOf(businessDay(this.now()));
     const groups = [
       ...st
         .groups()
@@ -368,17 +374,41 @@ export class DailyJobs {
       { dispatcher_id: null, label: 'UPCOMING' },
     ];
     const known = new Set(st.ref.dispatchers.map((d) => d.dispatcher_id));
-    const trucks = st.orderedRows().map((r) => {
-      const total = truckWeekTotal(entries, r.truck_id);
+    const snapGroup = new Map<string, string | null>();
+    const snapDriver = new Map<string, string>();
+    for (const e of entries) {
+      if (!snapGroup.has(e.truck_id))
+        snapGroup.set(
+          e.truck_id,
+          e.dispatcher_id && known.has(e.dispatcher_id) ? e.dispatcher_id : null,
+        );
+      if (e.driver && !snapDriver.has(e.truck_id)) snapDriver.set(e.truck_id, e.driver);
+    }
+    const row = (truck_id: string, driver: string, unit: string, current: string | null) => {
+      const total = truckWeekTotal(entries, truck_id);
       return {
-        truck_id: r.truck_id,
-        driver: r.driver,
-        unit: r.unit,
-        dispatcher_id: BoardState.inUpcoming(r, known) ? null : r.dispatcher_id,
+        truck_id,
+        driver,
+        unit,
+        dispatcher_id:
+          historic && snapGroup.has(truck_id) ? (snapGroup.get(truck_id) ?? null) : current,
         total,
         plan_reach: total > 0 ? planReach(total, plan) : null,
       };
-    });
+    };
+    const trucks = st
+      .orderedRows()
+      .map((r) =>
+        row(r.truck_id, r.driver, r.unit, BoardState.inUpcoming(r, known) ? null : r.dispatcher_id),
+      );
+    if (historic) {
+      const listed = new Set(trucks.map((t) => t.truck_id));
+      for (const id of new Set(entries.map((e) => e.truck_id))) {
+        if (listed.has(id)) continue;
+        const t = st.ref.trucks.find((x) => x.truck_id === id);
+        trucks.push(row(id, snapDriver.get(id) ?? '', t?.unit ?? '', null));
+      }
+    }
     return {
       week: monday,
       days,
@@ -390,17 +420,15 @@ export class DailyJobs {
     };
   }
 
-  /** Render the Gross tab for the current week, at most once a minute. */
-  async renderGrossIfDirty(
-    entriesFor: (from: string, to: string) => GrossDaily[],
-  ): Promise<boolean> {
-    if (!this.grossDirty || !this.engine.writerEnabled()) return false;
-    if (this.now().getTime() - this.lastGrossRender < 60_000) return false;
-    const monday = mondayOf(businessDay(this.now()));
-    const wk = this.grossWeek(monday, entriesFor(monday, addDays(monday, 6)));
+  /** The Gross grid (same layout for the board's Gross tab and the weekly archive tabs). */
+  grossGrid(
+    monday: string,
+    entries: GrossDaily[],
+  ): { grid: (CellValue | null)[][]; width: number } {
+    const wk = this.grossWeek(monday, entries);
     const grid: (CellValue | null)[][] = [];
-    const W = 13;
-    const blank = () => Array<CellValue | null>(W + 3).fill(null);
+    const W = 16;
+    const blank = () => Array<CellValue | null>(W).fill(null);
     const t = blank();
     t[0] = 'Gross';
     t[1] = `${formatDayUS(wk.days[0] as string)} - ${formatDayUS(wk.days[6] as string)}`;
@@ -458,10 +486,42 @@ export class DailyJobs {
     ];
     stats.forEach(([k, v], i) => {
       while (grid.length <= i + 1) grid.push(blank());
-      const row = grid[i + 1] as (CellValue | null)[];
-      row[12] = k;
-      row[13] = v;
+      const r = grid[i + 1] as (CellValue | null)[];
+      r[12] = k;
+      r[13] = v;
     });
+    return { grid, width: W };
+  }
+
+  /** One updateCells request that writes the grid and clears the rest of the tab area. */
+  private gridRequest(
+    sheetId: number,
+    grid: (CellValue | null)[][],
+    width: number,
+  ): Schema$Request {
+    return {
+      updateCells: {
+        range: {
+          sheetId,
+          startRowIndex: 0,
+          endRowIndex: Math.max(500, grid.length),
+          startColumnIndex: 0,
+          endColumnIndex: width,
+        },
+        rows: grid.map((r) => ({ values: r.map(cd) })),
+        fields: 'userEnteredValue',
+      },
+    };
+  }
+
+  /** Render the Gross tab for the current week, at most once a minute. */
+  async renderGrossIfDirty(
+    entriesFor: (from: string, to: string) => GrossDaily[],
+  ): Promise<boolean> {
+    if (!this.grossDirty || !this.engine.writerEnabled()) return false;
+    if (this.now().getTime() - this.lastGrossRender < 60_000) return false;
+    const monday = mondayOf(businessDay(this.now()));
+    const { grid, width } = this.grossGrid(monday, entriesFor(monday, addDays(monday, 6)));
     const ok = await this.engine.lock.run(async () => {
       if (!this.engine.budget.tryTake(5)) return false;
       if (this.engine.sheetIds.size === 0) await this.engine.loadSheetIds();
@@ -471,23 +531,7 @@ export class DailyJobs {
         await withTimeout(
           this.engine.client.spreadsheets.batchUpdate({
             spreadsheetId: this.engine.ids.board,
-            requestBody: {
-              requests: [
-                {
-                  updateCells: {
-                    range: {
-                      sheetId: gs,
-                      startRowIndex: 0,
-                      endRowIndex: 500,
-                      startColumnIndex: 0,
-                      endColumnIndex: W + 3,
-                    },
-                    rows: grid.map((r) => ({ values: r.map(cd) })),
-                    fields: 'userEnteredValue',
-                  },
-                },
-              ],
-            },
+            requestBody: { requests: [this.gridRequest(gs, grid, width)] },
           }),
           30_000,
           'render gross',
@@ -498,9 +542,7 @@ export class DailyJobs {
           'SYNC-003',
           'gross.render',
           "Gross varag'ini yangilash amaldan keyin xato: keyinroq qayta uriniladi.",
-          {
-            detail: err,
-          },
+          { detail: err },
         );
         return false;
       }
@@ -510,6 +552,128 @@ export class DailyJobs {
       this.lastGrossRender = this.now().getTime();
     }
     return ok;
+  }
+
+  // ---------------------------------------------------------------- weekly archive
+
+  /**
+   * Weekly archive: when a week is over (Monday 00:00 Central), its Gross is written to a new
+   * tab "MM.DD.YYYY - MM.DD.YYYY" in the owner's history spreadsheet (SHEET_GROSS_ARCHIVE_ID).
+   * The board never changes tabs it did not create. If an admin later changes a past week, the
+   * tab is written again. Weeks before the board's first start are not archived (they are
+   * already in the history spreadsheet). One week per call, within the write budget.
+   * Returns the archived week's Monday, or null.
+   */
+  async archiveGrossWeeks(
+    entriesFor: (from: string, to: string) => GrossDaily[],
+  ): Promise<string | null> {
+    const archiveId = this.engine.ids.archive;
+    if (!archiveId || !this.engine.writerEnabled()) return null;
+    const thisMonday = mondayOf(businessDay(this.now()));
+    let since = getMeta(this.db, 'archive_since');
+    if (since === null) {
+      since = thisMonday;
+      setMeta(this.db, 'archive_since', since);
+    }
+    // Register finished weeks since the first start.
+    const ins = this.db.prepare(
+      'INSERT OR IGNORE INTO gross_archive(week, tab_title, archived_at, dirty) VALUES(?,?,NULL,1)',
+    );
+    for (let w = since; w < thisMonday; w = addDays(w, 7)) ins.run(w, archiveTabName(w));
+    const job = this.db
+      .prepare(
+        'SELECT week, tab_title, archived_at FROM gross_archive WHERE dirty = 1 AND week < ? ORDER BY week LIMIT 1',
+      )
+      .get(thisMonday) as
+      { week: string; tab_title: string; archived_at: string | null } | undefined;
+    if (!job) return null;
+    const { grid, width } = this.grossGrid(job.week, entriesFor(job.week, addDays(job.week, 6)));
+    const ok = await this.engine.lock.run(async () => {
+      if (!this.engine.budget.tryTake(5)) return false;
+      const client = this.engine.client;
+      try {
+        const meta = await withTimeout(
+          client.spreadsheets.get({ spreadsheetId: archiveId, fields: 'sheets.properties' }),
+          30_000,
+          'archive meta',
+        );
+        const tabs = new Map(
+          (meta.data.sheets ?? []).map((sh) => [
+            sh.properties?.title ?? '',
+            sh.properties?.sheetId ?? 0,
+          ]),
+        );
+        let title = job.tab_title;
+        // First write and a tab with this name already exists (made by hand): never overwrite it.
+        if (job.archived_at === null && tabs.has(title) && !title.endsWith(' (board)')) {
+          title = `${job.tab_title} (board)`;
+          this.db
+            .prepare('UPDATE gross_archive SET tab_title = ? WHERE week = ?')
+            .run(title, job.week);
+        }
+        let sheetId = tabs.get(title);
+        if (sheetId === undefined) {
+          const res = await withTimeout(
+            client.spreadsheets.batchUpdate({
+              spreadsheetId: archiveId,
+              requestBody: {
+                requests: [
+                  {
+                    addSheet: {
+                      properties: { title, index: 0, gridProperties: { frozenRowCount: 2 } },
+                    },
+                  },
+                ],
+              },
+            }),
+            30_000,
+            'archive tab',
+          );
+          sheetId = res.data.replies?.[0]?.addSheet?.properties?.sheetId ?? undefined;
+          if (sheetId === undefined) throw new Error('archive tab was not created');
+        }
+        await withTimeout(
+          client.spreadsheets.batchUpdate({
+            spreadsheetId: archiveId,
+            requestBody: { requests: [this.gridRequest(sheetId, grid, width)] },
+          }),
+          30_000,
+          'archive write',
+        );
+        return true;
+      } catch (err) {
+        this.engine.log.warn(
+          'SYNC-003',
+          'gross.archive',
+          `${job.tab_title} haftasini arxiv faylga yozish amaldan keyin xato: keyinroq qayta uriniladi.`,
+          { detail: err, upload: true },
+        );
+        return false;
+      }
+    });
+    if (!ok) return null;
+    this.db
+      .prepare('UPDATE gross_archive SET dirty = 0, archived_at = ? WHERE week = ?')
+      .run(this.now().toISOString(), job.week);
+    this.engine.log.info(
+      'gross.archive',
+      `${job.tab_title} haftasining Gross ma'lumoti arxiv faylga yozildi.`,
+      { upload: true },
+    );
+    return job.week;
+  }
+
+  archiveStatus(): { enabled: boolean; last_week: string | null; last_at: string | null } {
+    const r = this.db
+      .prepare(
+        'SELECT week, archived_at FROM gross_archive WHERE archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT 1',
+      )
+      .get() as { week: string; archived_at: string } | undefined;
+    return {
+      enabled: !!this.engine.ids.archive,
+      last_week: r?.week ?? null,
+      last_at: r?.archived_at ?? null,
+    };
   }
 
   // ---------------------------------------------------------------- logs uploader

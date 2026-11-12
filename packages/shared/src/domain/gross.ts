@@ -69,3 +69,28 @@ export function truckWeekTotal(entries: readonly GrossDaily[], truckId: string):
     ) / 100
   );
 }
+
+// ---------------------------------------------------------------- plan
+
+/** At or above plan x this ratio counts as "above plan" (over-performed). See DECISIONS.md. */
+export const PLAN_ABOVE_RATIO = 1.1;
+
+/** below: under the plan; met: plan .. plan x 1.1; above: more than that. */
+export function planResult(amount: number, plan: number): 'below' | 'met' | 'above' {
+  if (amount < plan) return 'below';
+  if (amount >= plan * PLAN_ABOVE_RATIO) return 'above';
+  return 'met';
+}
+
+/** The weekly plan prorated to a number of days (a full week = the weekly plan). */
+export function proratedPlan(weeklyPlan: number, days: number): number {
+  return Math.round(((weeklyPlan * days) / 7) * 100) / 100;
+}
+
+/** Name of the archive tab for a week: "11.02.2026 - 11.08.2026" (Mon - Sun, US order). */
+export function archiveTabName(monday: string): string {
+  const fmt = (d: string) => `${d.slice(5, 7)}.${d.slice(8, 10)}.${d.slice(0, 4)}`;
+  const [y, m, dd] = monday.split('-').map(Number) as [number, number, number];
+  const sun = new Date(Date.UTC(y, m - 1, dd + 6)).toISOString().slice(0, 10);
+  return `${fmt(monday)} - ${fmt(sun)}`;
+}

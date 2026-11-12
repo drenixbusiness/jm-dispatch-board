@@ -76,3 +76,48 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - React is pinned to 18.3.1 with npm `overrides` (some packages pulled React 19 as a peer and produced two copies).
 - Gross day-status uses a native `<select>` (simplest accessible control).
 - The JS bundle is ~590 KB (190 KB gzip), mostly React + zod; acceptable for an internal desktop app on the same origin.
+
+## Owner's changes of 2026-11-12 (Gross per dispatcher, archive, CEO and admin pages)
+
+Requested by the owner after M7. These replace the brief where they differ (the data contract is updated too).
+
+**Who may change what**
+
+|                                        | dispatch                                  | update                                              | afterhours | admin               | ceo                 |
+| -------------------------------------- | ----------------------------------------- | --------------------------------------------------- | ---------- | ------------------- | ------------------- |
+| Board working fields                   | own group, all 7 fields                   | **assigned groups only, Status / ETA / Notes only** | all trucks | all                 | all                 |
+| Gross: view                            | all groups                                | all groups                                          | all groups | all                 | all                 |
+| Gross: edit                            | **own group's trucks, current week only** | no                                                  | no         | any truck, any week | any truck, any week |
+| Dashboard, Gross history, Drivers page | no                                        | no                                                  | no         | yes                 | yes                 |
+| Metrics                                | no                                        | no                                                  | no         | yes                 | no                  |
+
+- An updater's groups are stored on the user (`dispatcher_ids` column in `Users`, comma-separated). An updater with no group can only look. The owner named "status, note, ETA"; Load / Origin / Destination / Total stay with the dispatcher. One line to change in `UPDATE_FIELDS` (`packages/shared/src/domain/permissions.ts`) if updaters need more.
+- Afterhours is unchanged (all trucks, all working fields): the owner did not mention it.
+- **View-only (restricted) account** (`read_only` column): may sign in, look and change their own password; every other change is refused with the new code **PERM-004**. "Block" is the existing `active=false` (cannot sign in). "Delete" clears the user's row in the Users sheet and ends their sessions; prefer Block, which keeps the account.
+- Guards: nobody blocks, restricts, demotes or deletes their own account; only a CEO changes a CEO account or makes someone CEO; the last active admin/CEO cannot be removed.
+- A dispatcher's past weeks are closed (**PERM-005**) because the finished week is archived on Monday 00:00 CT. Admin/CEO may still correct a past week; the archive tab of that week is written again.
+- Gross belongs to the truck's group **now** for permissions (a truck moved to another dispatcher is edited by the new one). For history, each Gross entry keeps the dispatcher and driver of the time it was first entered (`dispatcher_id`, `driver` columns added at the end of `Gross_Daily`); history, the dashboard and archived weeks group by those.
+- Metrics are for the admin role (the owner listed them under Admin); the CEO gets the business pages.
+
+**Weekly archive**
+
+- Target: the owner's existing spreadsheet with ~2 years of Gross (`SHEET_GROSS_ARCHIVE_ID`, optional; archive is off without it). A service account cannot create new spreadsheet files on a plain Google account (no Drive storage), so the board adds a **tab** per week instead.
+- Tab name: `MM.DD.YYYY - MM.DD.YYYY` (Monday - Sunday, US order), inserted as the first tab. Same layout as the board's Gross tab (driver, truck, Mon-Sun amount / miles or day status / load, total, plan reach, statistics).
+- The board never changes a tab it did not create. If a tab with that name already exists the first time, the board writes to `<name> (board)` instead.
+- Only weeks that finish after the board's first start are archived (older weeks are already in that spreadsheet). One week per 30 s tick, inside the shared write budget; a failure retries later (logged SYNC-003).
+- If SQLite is lost, Gross history is restored from the `Gross_Daily` tab at startup (it was not before this change).
+
+**Dashboard rules**
+
+- Weekly plan per truck = Settings `plan_reach` (8000). A period's plan is prorated by days: a full week = 8000; "this week" and "this month" compare with the plan **to date** (days elapsed, Monday or the 1st through today).
+- Below plan: under the plan. Met: plan up to +10%. Above: +10% or more (`PLAN_ABOVE_RATIO`). The 10% band is our choice; the owner said "met" and "met with extra" without a number.
+- Trucks counted: every truck on the board now (not UPCOMING) plus any truck with Gross in the period. A truck with no Gross counts as below plan.
+- Fleet tiles: Moving = status group READY or ROLLING (same as the Active counter); Truck issue = TRUCK ISSUE (repair); Rest = group REST; Drivers = active drivers assigned to trucks on the board.
+- Top 5 lists show trucks with Gross > 0; "below plan" lists the 5 furthest below.
+- History before the board started is not in the board's database; it stays in the history spreadsheet. Importing it needs that file's exact layout (not done).
+
+**Other**
+
+- The CEO's first page is the Dashboard (`/dashboard`); everyone else starts on the Board (`/board`; `/` redirects).
+- Admin metrics are in memory (requests, latency per route and per minute, error codes, Sheets calls and latency, write budget, sessions, event loop, database size, archive status); they reset on restart. Nothing secret is included.
+- Component CSS classes (`.btn`, `.input`, …) now live in `@layer components`, so Tailwind size utilities can override them (before, `.input { width: 100% }` always won).

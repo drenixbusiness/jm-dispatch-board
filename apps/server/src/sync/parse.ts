@@ -5,12 +5,14 @@ import {
   cleanText,
   normalizePhone,
   normalizeUnit,
+  DAY_STATUSES,
   parseMoney,
   ROLES,
   SHIFT_TEAMS,
   STATUS_GROUPS,
   type Dispatcher,
   type Driver,
+  type GrossDaily,
   type Role,
   type Shift,
   type ShiftTeam,
@@ -20,7 +22,7 @@ import {
   type UserRecord,
 } from '@jm/shared';
 import type { CellValue } from '../sheets/client.js';
-import { HEADERS, TODAY_COLS, TRUCK_ID_RE, type TodayCol } from '../sheets/layout.js';
+import { HEADERS, NEW_COLUMNS, TODAY_COLS, TRUCK_ID_RE, type TodayCol } from '../sheets/layout.js';
 
 export type Grid = CellValue[][];
 
@@ -45,18 +47,19 @@ export function num(v: CellValue | null | undefined, dflt = 0): number {
 export function records(
   grid: Grid | undefined,
   header: readonly string[],
+  optional: readonly string[] = [],
 ): Record<string, CellValue>[] {
   if (!grid || grid.length === 0) return [];
   const head = (grid[0] ?? []).map((h) => str(h).trim());
   const idx = header.map((h) => head.indexOf(h));
-  const missing = header.filter((_, i) => idx[i] === -1);
+  const missing = header.filter((h, i) => idx[i] === -1 && !optional.includes(h));
   if (missing.length > 0) throw new Error(`Header missing columns: ${missing.join(', ')}`);
   const out: Record<string, CellValue>[] = [];
   for (let r = 1; r < grid.length; r++) {
     const row = grid[r] ?? [];
     if (row.every((c) => str(c).trim() === '')) continue;
     const rec: Record<string, CellValue> = {};
-    header.forEach((h, i) => (rec[h] = row[idx[i] as number] ?? ''));
+    header.forEach((h, i) => (rec[h] = idx[i] === -1 ? '' : (row[idx[i] as number] ?? '')));
     out.push(rec);
   }
   return out;
@@ -136,11 +139,52 @@ export const parseSettings = (g: Grid | undefined): Map<string, string> =>
       .map((r) => [str(r.setting_key).trim(), str(r.setting_value).trim()]),
   );
 
+/** "D1, D3" -> ["D1", "D3"] */
+export function splitIds(v: string): string[] {
+  return [
+    ...new Set(
+      v
+        .split(/[,; \t\r\n]+/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+/** Gross_Daily rows (used to restore SQLite from the Sheet). Bad rows are skipped. */
+export function parseGrossDaily(g: Grid | undefined): GrossDaily[] {
+  const out: GrossDaily[] = [];
+  for (const r of records(g, HEADERS.Gross_Daily, NEW_COLUMNS.Gross_Daily)) {
+    const day = str(r.work_day).trim();
+    const truck = str(r.truck_id).trim();
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day) || !TRUCK_ID_RE.test(truck)) continue;
+    const status = cleanText(str(r.day_status)).toUpperCase();
+    const money = parseMoney(typeof r.amount === 'number' ? r.amount : str(r.amount));
+    const amount = money.ok ? money.value : null;
+    const miles = str(r.miles).trim() === '' ? null : num(r.miles, NaN);
+    out.push({
+      work_day: day,
+      truck_id: truck,
+      amount,
+      miles: miles === null || Number.isNaN(miles) ? null : Math.round(miles),
+      day_status: (DAY_STATUSES as readonly string[]).includes(status)
+        ? (status as GrossDaily['day_status'])
+        : null,
+      load_ref: cleanText(str(r.load_ref)),
+      updated_by: cleanText(str(r.updated_by)) || 'sheet',
+      updated_at: str(r.updated_at).trim(),
+      dispatcher_id: cleanText(str(r.dispatcher_id)) || null,
+      driver: cleanText(str(r.driver)),
+    });
+  }
+  return out;
+}
+
 export function parseUsers(g: Grid | undefined): { users: UserRecord[]; bad: string[] } {
   const users: UserRecord[] = [];
   const bad: string[] = [];
   const seen = new Set<string>();
-  for (const r of records(g, HEADERS.Users)) {
+  for (const r of records(g, HEADERS.Users, NEW_COLUMNS.Users)) {
     const username = str(r.username).trim().toLowerCase();
     const role = str(r.role).trim().toLowerCase();
     const hash = str(r.password_hash).trim();
@@ -160,7 +204,9 @@ export function parseUsers(g: Grid | undefined): { users: UserRecord[]; bad: str
       password_hash: hash,
       role: role as Role,
       dispatcher_id: cleanText(str(r.dispatcher_id)) || null,
+      dispatcher_ids: splitIds(str(r.dispatcher_ids)),
       active: bool(r.active, false),
+      read_only: bool(r.read_only, false),
       must_change_password: bool(r.must_change_password, true),
       created_at: str(r.created_at),
       updated_at: str(r.updated_at),

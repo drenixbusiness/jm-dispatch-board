@@ -3,7 +3,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { makeApi, ORIGIN, PW, uuid, type Api } from './api-harness.js';
 import { IDS } from './harness.js';
-import { ERRORS } from '@jm/shared';
+import {
+  ERRORS,
+  type DashboardResponse,
+  type GrossHistoryResponse,
+  type MetricsResponse,
+} from '@jm/shared';
 
 async function patch(
   api: Api,
@@ -288,38 +293,415 @@ describe('board and PATCH', () => {
 });
 
 describe('gross', () => {
-  it('every role can view and edit gross; last write wins; Events recorded', async () => {
-    const api = await makeApi();
-    for (const u of ['magnus', 'dave', 'avaz', 'admin', 'ceo']) {
-      const auth = await api.login(u);
-      const r = await api.call('PUT', '/api/gross/2026-11-04/T005', {
-        auth,
-        body: {
-          request_id: uuid(),
-          amount: '1,250.50',
-          miles: 610,
-          day_status: 'ENROUTE',
-          load_ref: `LD-${u}`,
-        },
+  const put = (
+    api: Api,
+    auth: { cookie: string; csrf: string },
+    day: string,
+    truck: string,
+    body: Record<string, unknown>,
+  ) =>
+    api.call('PUT', `/api/gross/${day}/${truck}`, { auth, body: { request_id: uuid(), ...body } });
+
+  it('everyone sees all; dispatch edits own group in the current week; admin/ceo any; last write wins', async () => {
+    const api = await makeApi(); // clock: Fri 2026-11-06, week of Mon 2026-11-02
+    const body = { amount: '1,250.50', miles: 610, day_status: 'ENROUTE' };
+    // T005 belongs to D2 (frank)
+    const frank = await api.login('frank');
+    expect(
+      (await put(api, frank, '2026-11-04', 'T005', { ...body, load_ref: 'LD-frank' })).status,
+    ).toBe(200);
+    const magnus = await api.login('magnus');
+    expect(code(await put(api, magnus, '2026-11-04', 'T005', body))).toBe('PERM-002');
+    expect(code(await put(api, frank, '2026-10-28', 'T005', body))).toBe('PERM-005');
+    for (const u of ['dave', 'avaz']) {
+      expect(code(await put(api, await api.login(u), '2026-11-04', 'T005', body))).toBe('PERM-003');
+    }
+    for (const u of ['admin', 'ceo']) {
+      const r = await put(api, await api.login(u), '2026-11-04', 'T005', {
+        ...body,
+        load_ref: `LD-${u}`,
       });
       expect(r.status).toBe(200);
     }
-    const auth = await api.login('magnus');
-    const wk = await api.call('GET', '/api/gross?week=2026-11-06', { auth });
-    expect(wk.body.week).toBe('2026-11-02');
-    const entries = wk.body.entries as { load_ref: string; amount: number }[];
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ load_ref: 'LD-ceo', amount: 1250.5 });
-    expect((wk.body.stats as { rpm: number }).rpm).toBe(2.05);
+    // a past week is fine for admin/ceo
+    expect(
+      (await put(api, await api.login('ceo'), '2026-10-28', 'T005', { amount: 900 })).status,
+    ).toBe(200);
+    // everyone can look at every group
+    for (const u of ['magnus', 'dave', 'avaz', 'viewer']) {
+      const wk = await api.call('GET', '/api/gross?week=2026-11-06', { auth: await api.login(u) });
+      expect(wk.status).toBe(200);
+      expect(wk.body.week).toBe('2026-11-02');
+      const entries = wk.body.entries as {
+        load_ref: string;
+        amount: number;
+        dispatcher_id: string;
+      }[];
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ load_ref: 'LD-ceo', amount: 1250.5, dispatcher_id: 'D2' });
+    }
     await api.ctx.engine.flushOnce();
-    const gd = api.fake.peek(IDS.board, "'Gross_Daily'!A2:H");
-    expect(gd).toHaveLength(1);
-    expect(gd[0]?.[5]).toBe('LD-ceo');
-    const bad = await api.call('PUT', '/api/gross/2026-11-04/T005', {
-      auth,
-      body: { request_id: uuid(), amount: 'abc' },
+    const gd = api.fake.peek(IDS.board, "'Gross_Daily'!A2:J");
+    expect(gd).toHaveLength(2);
+    const row = gd.find((r) => r[0] === '2026-11-04');
+    expect(row?.[5]).toBe('LD-ceo');
+    expect(row?.[8]).toBe('D2'); // dispatcher of the time
+    expect(code(await put(api, frank, '2026-11-04', 'T005', { amount: 'abc' }))).toBe('VAL-003');
+  });
+
+  it('history keeps the group of the time after a truck moves to another dispatcher', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    expect((await put(api, ceo, '2026-10-27', 'T005', { amount: 3000, miles: 1000 })).status).toBe(
+      200,
+    );
+    const mv = await api.call('PATCH', '/api/ref/trucks/T005', {
+      auth: ceo,
+      body: { dispatcher_id: 'D1' },
     });
-    expect(code(bad)).toBe('VAL-003');
+    expect(mv.status).toBe(200);
+    await api.ctx.engine.rebuildToday('test');
+    // past week: still D2; this week: the truck's new group D1 decides who may edit
+    const h = await api.call(
+      'GET',
+      '/api/gross/history?from=2026-10-01&to=2026-11-30&group_by=dispatcher',
+      { auth: ceo },
+    );
+    expect(h.status).toBe(200);
+    expect((h.body.groups as { key: string; amount: number }[])[0]).toMatchObject({
+      key: 'D2',
+      amount: 3000,
+    });
+    expect(
+      code(await put(api, await api.login('frank'), '2026-11-05', 'T005', { amount: 1 })),
+    ).toBe('PERM-002');
+    expect(
+      (await put(api, await api.login('magnus'), '2026-11-05', 'T005', { amount: 1 })).status,
+    ).toBe(200);
+  });
+});
+
+describe('roles: updater groups and view-only accounts', () => {
+  it('an updater changes Status, ETA, Notes of assigned groups only', async () => {
+    const api = await makeApi();
+    const dave = await api.login('dave'); // D1, D2
+    expect(
+      (await patch(api, dave, 'T001', { status: 'ENROUTE', eta_raw: '06 5 PM', notes: 'ok' }))
+        .status,
+    ).toBe(200);
+    expect(code(await patch(api, dave, 'T005', { load: 'L1' }))).toBe('PERM-001');
+    expect(code(await patch(api, dave, 'T005', { total: '100' }))).toBe('PERM-001');
+    expect(code(await patch(api, dave, 'T008', { notes: 'x' }))).toBe('PERM-002'); // D3
+    expect(code(await patch(api, dave, 'T009', { notes: 'x' }))).toBe('PERM-002'); // UPCOMING
+  });
+
+  it('a view-only account can look and sign in, but not change anything', async () => {
+    const api = await makeApi();
+    const v = await api.login('viewer');
+    expect((await api.call('GET', '/api/board', { auth: v })).status).toBe(200);
+    expect(code(await patch(api, v, 'T001', { notes: 'x' }))).toBe('PERM-004');
+    const g = await api.call('PUT', '/api/gross/2026-11-04/T001', {
+      auth: v,
+      body: { request_id: uuid(), amount: 1 },
+    });
+    expect(code(g)).toBe('PERM-004');
+    expect((await api.call('POST', '/api/auth/logout', { auth: v })).status).toBe(200);
+  });
+});
+
+describe('admin: users', () => {
+  it('edits a user: rename, role, groups, restrict, block; deletes; guards', async () => {
+    const api = await makeApi();
+    const admin = await api.login('admin');
+    const users = (await api.call('GET', '/api/admin/users', { auth: admin })).body.items as {
+      user_id: string;
+      username: string;
+    }[];
+    const id = (u: string) => users.find((x) => x.username === u)?.user_id as string;
+
+    // rename + make an updater for D1/D3
+    const r1 = await api.call('PATCH', `/api/admin/users/${id('avaz')}`, {
+      auth: admin,
+      body: {
+        username: 'avazbek',
+        display_name: 'Avazbek',
+        role: 'update',
+        dispatcher_ids: ['D1', 'D3'],
+      },
+    });
+    expect(r1.status).toBe(200);
+    expect(r1.body.user).toMatchObject({
+      username: 'avazbek',
+      role: 'update',
+      dispatcher_ids: ['D1', 'D3'],
+    });
+    expect(api.ctx.state.users.has('avaz')).toBe(false);
+    const row = api.fake.peek(IDS.users, "'Users'!A1:L20").find((r) => r[1] === 'avazbek');
+    expect(row?.[10]).toBe('D1,D3');
+    // unknown group
+    const bad = await api.call('PATCH', `/api/admin/users/${id('avaz')}`, {
+      auth: admin,
+      body: { dispatcher_ids: ['D9'] },
+    });
+    expect(code(bad)).toBe('VAL-004');
+    // taken username
+    const taken = await api.call('PATCH', `/api/admin/users/${id('frank')}`, {
+      auth: admin,
+      body: { username: 'magnus' },
+    });
+    expect(code(taken)).toBe('VAL-002');
+
+    // restrict -> PERM-004 on changes
+    const magnus = await api.login('magnus');
+    await api.call('PATCH', `/api/admin/users/${id('magnus')}`, {
+      auth: admin,
+      body: { read_only: true },
+    });
+    expect(code(await patch(api, magnus, 'T001', { notes: 'x' }))).toBe('PERM-004');
+    await api.call('PATCH', `/api/admin/users/${id('magnus')}`, {
+      auth: admin,
+      body: { read_only: false },
+    });
+    expect((await patch(api, magnus, 'T001', { notes: 'y' })).status).toBe(200);
+
+    // guards: not yourself, only a CEO changes a CEO, the last admin stays
+    expect(
+      code(
+        await api.call('PATCH', `/api/admin/users/${id('admin')}`, {
+          auth: admin,
+          body: { active: false },
+        }),
+      ),
+    ).toBe('PERM-003');
+    expect(code(await api.call('DELETE', `/api/admin/users/${id('admin')}`, { auth: admin }))).toBe(
+      'PERM-003',
+    );
+    expect(
+      code(
+        await api.call('PATCH', `/api/admin/users/${id('ceo')}`, {
+          auth: admin,
+          body: { read_only: true },
+        }),
+      ),
+    ).toBe('PERM-003');
+    expect(
+      code(
+        await api.call('PATCH', `/api/admin/users/${id('frank')}`, {
+          auth: admin,
+          body: { role: 'ceo' },
+        }),
+      ),
+    ).toBe('PERM-003');
+
+    // delete: row cleared in the sheet, sessions end
+    const frank = await api.login('frank');
+    expect(
+      (await api.call('DELETE', `/api/admin/users/${id('frank')}`, { auth: admin })).status,
+    ).toBe(200);
+    expect(code(await api.call('GET', '/api/auth/me', { auth: frank }))).toBe('AUTH-003');
+    expect(api.fake.peek(IDS.users, "'Users'!A1:L20").some((r) => r[1] === 'frank')).toBe(false);
+    await api.ctx.engine.readOnce(); // the 60 s users reload keeps it gone
+    expect(api.ctx.state.users.has('frank')).toBe(false);
+    // a dispatch user cannot manage users
+    expect(code(await api.call('DELETE', `/api/admin/users/${id('dave')}`, { auth: magnus }))).toBe(
+      'PERM-003',
+    );
+  });
+});
+
+describe('CEO insights and admin metrics', () => {
+  it('dashboard: fleet now, plan bands, top and bottom drivers; only admin/ceo', async () => {
+    const api = await makeApi(); // Fri 2026-11-06
+    const ceo = await api.login('ceo');
+    // last week (Oct 26 - Nov 1): T001 above plan, T002 met, T005 below
+    for (const [t, a] of [
+      ['T001', 9000],
+      ['T002', 8100],
+      ['T005', 2000],
+    ] as const) {
+      await api.call('PUT', `/api/gross/2026-10-27/${t}`, {
+        auth: ceo,
+        body: { request_id: uuid(), amount: a, miles: 1000 },
+      });
+    }
+    await api.call('PUT', '/api/gross/2026-11-03/T001', {
+      auth: ceo,
+      body: { request_id: uuid(), amount: 5000 },
+    });
+    const d = await api.call('GET', '/api/dashboard', { auth: ceo });
+    expect(d.status).toBe(200);
+    const b = d.body as unknown as DashboardResponse;
+    expect(b.fleet.trucks).toBe(8);
+    expect(b.fleet.upcoming).toBe(2);
+    expect(b.last_week).toMatchObject({
+      from: '2026-10-26',
+      to: '2026-11-01',
+      plan: 8000,
+      above: 1,
+      met: 1,
+    });
+    expect(b.last_week.below).toBe(6); // T005 + the trucks with no gross
+    expect(b.last_week.top[0]).toMatchObject({ truck_id: 'T001', amount: 9000, result: 'above' });
+    expect(b.last_week.bottom[0]?.amount).toBe(0);
+    // this week to date: Mon-Fri = 5 days -> plan 5714.29
+    expect(b.week.plan).toBe(5714.29);
+    expect(b.week.top[0]).toMatchObject({ truck_id: 'T001', amount: 5000, result: 'below' });
+    expect(b.month.label).toBe('November 2026');
+    expect(b.month.total_amount).toBe(5000);
+    expect(b.by_dispatcher.find((x) => x.dispatcher_id === 'D1')?.week).toBe(5000);
+    for (const u of ['magnus', 'dave', 'avaz']) {
+      expect(code(await api.call('GET', '/api/dashboard', { auth: await api.login(u) }))).toBe(
+        'PERM-003',
+      );
+    }
+  });
+
+  it('gross history filters by dates, dispatcher, truck and text', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    await api.call('PUT', '/api/gross/2026-10-20/T001', {
+      auth: ceo,
+      body: { request_id: uuid(), amount: 1000, miles: 400, load_ref: 'ABC-1' },
+    });
+    await api.call('PUT', '/api/gross/2026-10-21/T005', {
+      auth: ceo,
+      body: { request_id: uuid(), amount: 2000, miles: 800 },
+    });
+    await api.call('PUT', '/api/gross/2026-11-02/T001', {
+      auth: ceo,
+      body: { request_id: uuid(), amount: 500 },
+    });
+    const get = async (qs: string) =>
+      (await api.call('GET', `/api/gross/history?${qs}`, { auth: ceo }))
+        .body as unknown as GrossHistoryResponse;
+    const all = await get('from=2026-10-01&to=2026-11-30&group_by=week');
+    expect(all.totals).toMatchObject({ amount: 3500, miles: 1200, trucks: 2 });
+    expect(all.groups.map((g) => g.key)).toEqual(['2026-11-02', '2026-10-19']);
+    expect((await get('from=2026-10-01&to=2026-10-31&group_by=month')).groups[0]).toMatchObject({
+      label: 'October 2026',
+      amount: 3000,
+    });
+    expect((await get('from=2026-10-01&to=2026-11-30&dispatcher_id=D2')).totals.amount).toBe(2000);
+    expect((await get('from=2026-10-01&to=2026-11-30&truck_id=T001')).totals.amount).toBe(1500);
+    expect((await get('from=2026-10-01&to=2026-11-30&q=abc')).entries).toHaveLength(1);
+    const byTruck = await get('from=2026-10-01&to=2026-11-30&group_by=truck');
+    expect(byTruck.groups[0]).toMatchObject({ key: 'T005', amount: 2000 });
+    expect(
+      code(
+        await api.call('GET', '/api/gross/history?from=2026-11-30&to=2026-10-01', { auth: ceo }),
+      ),
+    ).toBe('VAL-002');
+    expect(
+      code(
+        await api.call('GET', '/api/gross/history?from=2026-10-01&to=2026-10-31', {
+          auth: await api.login('magnus'),
+        }),
+      ),
+    ).toBe('PERM-003');
+  });
+
+  it('metrics: requests, latency, error codes, Sheets calls; admin only', async () => {
+    const api = await makeApi();
+    const admin = await api.login('admin');
+    await api.call('GET', '/api/board', { auth: admin });
+    await api.call('GET', '/api/admin/users', { auth: await api.login('magnus') }); // PERM-003
+    const m = await api.call('GET', '/api/admin/metrics', { auth: admin });
+    expect(m.status).toBe(200);
+    const b = m.body as unknown as MetricsResponse;
+    expect(b.http.requests).toBeGreaterThanOrEqual(4);
+    expect(b.http.errors_4xx).toBeGreaterThanOrEqual(1);
+    expect(b.http.by_code.find((c) => c.code === 'PERM-003')?.count).toBe(1);
+    expect(b.http.by_route.some((r) => r.route === 'GET /api/board')).toBe(true);
+    expect(b.sheets.calls).toBeGreaterThan(0);
+    expect(b.sessions.active).toBeGreaterThanOrEqual(2);
+    expect(b.process.rss_mb).toBeGreaterThan(0);
+    expect(JSON.stringify(b)).not.toMatch(/argon2|jm_session=/);
+    expect(
+      code(await api.call('GET', '/api/admin/metrics', { auth: await api.login('ceo') })),
+    ).toBe('PERM-003');
+  });
+});
+
+describe('weekly gross archive', () => {
+  it('writes last week to a new tab on Monday 00:00 CT, never touches other tabs, rewrites after a change', async () => {
+    const api = await makeApi(); // Fri 2026-11-06 09:00 CT
+    const { daily, service } = api.ctx;
+    const entries = (a: string, b: string) => service.grossRange(a, b);
+    // the owner's own tabs, one of them with the same name as a board week
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: {
+        requests: [
+          { addSheet: { properties: { title: '2025 (old)' } } },
+          { addSheet: { properties: { title: '11.09.2026 - 11.15.2026' } } },
+        ],
+      },
+    });
+    await api.fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: {
+        valueInputOption: 'RAW',
+        data: [{ range: "'2025 (old)'!A1", values: [['keep me']] }],
+      },
+    });
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull(); // nothing finished yet
+    const frank = await api.login('frank');
+    await api.call('PUT', '/api/gross/2026-11-04/T005', {
+      auth: frank,
+      body: { request_id: uuid(), amount: 4321, miles: 1500 },
+    });
+
+    // Monday 2026-11-09 00:00 CT = 06:00 UTC
+    api.clock.now = Date.parse('2026-11-09T06:00:30Z');
+    expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-02');
+    const tab = '11.02.2026 - 11.08.2026';
+    expect(api.fake.tabTitles(IDS.archive)).toContain(tab);
+    const grid = api.fake.peek(IDS.archive, `'${tab}'!A1:N40`);
+    expect(grid[0]?.slice(0, 2)).toEqual(['Gross', '11/02/2026 - 11/08/2026']);
+    expect(grid.some((r) => r[4] === 4321)).toBe(true); // Wed column
+    expect(api.fake.peek(IDS.archive, "'2025 (old)'!A1:A1")[0]?.[0]).toBe('keep me');
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull(); // done, not written again
+
+    // the dispatcher can no longer change last week; an admin can, and the tab is written again
+    expect(
+      code(
+        await api.call('PUT', '/api/gross/2026-11-05/T005', {
+          auth: await api.login('frank'), // the old session expired over the weekend
+          body: { request_id: uuid(), amount: 1 },
+        }),
+      ),
+    ).toBe('PERM-005');
+    const admin = await api.login('admin');
+    await api.call('PUT', '/api/gross/2026-11-05/T005', {
+      auth: admin,
+      body: { request_id: uuid(), amount: 1111 },
+    });
+    expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-02');
+    expect(api.fake.peek(IDS.archive, `'${tab}'!A1:N40`).some((r) => r[5] === 1111)).toBe(true);
+
+    // next Monday: a tab with that name already exists (made by hand) -> "(board)" suffix
+    api.clock.now = Date.parse('2026-11-16T06:01:00Z');
+    expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-09');
+    expect(api.fake.tabTitles(IDS.archive)).toContain('11.09.2026 - 11.15.2026 (board)');
+    expect(api.ctx.daily.archiveStatus()).toMatchObject({ enabled: true, last_week: '2026-11-09' });
+  });
+
+  it('Gross history comes back from the Gross_Daily tab when SQLite is lost', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    await api.call('PUT', '/api/gross/2026-10-27/T005', {
+      auth: ceo,
+      body: { request_id: uuid(), amount: 777, miles: 300 },
+    });
+    await api.ctx.engine.flushOnce();
+    api.ctx.db.prepare('DELETE FROM gross_daily').run(); // as if the database file was lost
+    expect(await api.ctx.engine.restoreGrossIfEmpty()).toBe(1);
+    expect(api.ctx.service.getGross('2026-10-27', 'T005')).toMatchObject({
+      amount: 777,
+      miles: 300,
+      dispatcher_id: 'D2',
+    });
+    expect(await api.ctx.engine.restoreGrossIfEmpty()).toBe(0); // once per start
   });
 });
 
@@ -334,7 +716,7 @@ describe('admin', () => {
     expect(c.status).toBe(201);
     const pw = c.body.temp_password as string;
     expect(pw).toHaveLength(14);
-    const row = api.fake.peek(IDS.users, "'Users'!A1:J20").find((r) => r[1] === 'theo');
+    const row = api.fake.peek(IDS.users, "'Users'!A1:L20").find((r) => r[1] === 'theo');
     expect(JSON.stringify(row)).not.toContain(pw);
     const theo = await api.login('theo', pw);
     expect(code(await api.call('GET', '/api/board', { auth: theo }))).toBe('AUTH-005');

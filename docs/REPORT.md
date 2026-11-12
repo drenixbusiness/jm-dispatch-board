@@ -1,6 +1,6 @@
 # JM Board: build report
 
-Status on 2026-11-12. Milestones M0-M7 are done and `npm run verify:all` is green. M8 (checks on the real Google Sheets) is written as a checklist in `MANUAL-CHECKS.md` and has **not** been done.
+Status on 2026-11-12. Milestones M0-M7 and the owner's Gross/CEO/admin additions are done and `npm run verify:all` is green. M8 (checks on the real Google Sheets) is written as a checklist in `MANUAL-CHECKS.md` and has **not** been done.
 
 ## Read this first: source material was missing
 
@@ -23,14 +23,23 @@ Status on 2026-11-12. Milestones M0-M7 are done and `npm run verify:all` is gree
 - **M6** Playwright (9 flows) and autocannon load test (`docs/LOAD-RESULTS.md`).
 - **M7** systemd unit (hardened, `MemoryMax=450M`, `--max-old-space-size=256`), health watchdog timer, daily backup timer, Caddyfile, `install.sh`, `release.sh` (builds, installs native modules on the server, health check, automatic rollback), `rollback.sh`, `backup.sh`, `RUNBOOK.md`.
 
+## Added after M7 (owner request, 2026-11-12)
+
+- **Gross per dispatcher.** Everyone sees every group; a dispatcher changes only their own drivers, only in the current week. Update and afterhours only look; admin and CEO change any week.
+- **Weekly archive.** Monday 00:00 CT the finished week goes to a new tab `MM.DD.YYYY - MM.DD.YYYY` in the existing Gross history spreadsheet (`SHEET_GROSS_ARCHIVE_ID`). Other tabs are never touched; corrections by admin/CEO rewrite the tab. Gross history now also comes back from `Gross_Daily` if SQLite is lost.
+- **Updaters** change Status, ETA, Notes of the groups ticked on their account only.
+- **Admin → Users:** create, edit (username, name, role, groups), view-only (restricted), block, reset password, delete, with guards (not yourself, only a CEO changes a CEO, last admin stays). **Admin → Metrics:** server status, memory, requests/min, latency per route, errors by code, Sheets calls and budget, sessions, database, archive.
+- **CEO:** Dashboard as first page (fleet now: trucks, drivers, moving, shop, home, truck issue; gross week/last week/month; below/met/above plan; top 5 and below-plan 5 for the week and month; gross by dispatcher), **Gross history** (date presets, dispatcher, driver, text search, summarize by day/week/month/driver/dispatcher, CSV), **Drivers** (add a driver on a new or existing truck, attach to a dispatcher, move, archive).
+- New codes PERM-004 (view-only) and PERM-005 (closed week). Rules and the plan bands (met = up to +10%) are in `DECISIONS.md`.
+
 ## Test results (local, Windows 10, Node 24)
 
-| Suite                                                 | Result                                                                                  |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Unit + integration + API + component (Vitest)         | 164 passed, 1 skipped (the real-export test, waiting for `docs/original-sheet.txt`)     |
-| E2E (Playwright, Chromium, server on the fake Sheets) | 9 passed (6 consecutive green runs after fixing a fast-typing focus race the e2e found) |
-| Load (autocannon, 10 connections, production bundle)  | board read p97.5 ≈ 28 ms, status update p97.5 ≈ 27 ms, RSS ≈ 230 MB → all targets met   |
-| `npm audit --omit=dev`                                | 0 vulnerabilities                                                                       |
+| Suite                                                 | Result                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Unit + integration + API + component (Vitest)         | 195 passed, 1 skipped (the real-export test, waiting for `docs/original-sheet.txt`)   |
+| E2E (Playwright, Chromium, server on the fake Sheets) | 10 passed (3 consecutive green runs)                                                  |
+| Load (autocannon, 10 connections, production bundle)  | board read p97.5 ≈ 26 ms, status update p97.5 ≈ 27 ms, RSS ≈ 251 MB → all targets met |
+| `npm audit --omit=dev`                                | 0 vulnerabilities                                                                     |
 
 ## How to run
 

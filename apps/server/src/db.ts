@@ -103,6 +103,18 @@ const MIGRATIONS: string[] = [
     row_json TEXT NOT NULL
   );
   `,
+  // 2: gross history keeps the dispatcher and driver of the time; weekly archive tabs.
+  `
+  ALTER TABLE gross_daily ADD COLUMN dispatcher_id TEXT;
+  ALTER TABLE gross_daily ADD COLUMN driver TEXT NOT NULL DEFAULT '';
+  CREATE INDEX gross_daily_truck ON gross_daily(truck_id, work_day);
+  CREATE TABLE gross_archive (
+    week TEXT PRIMARY KEY,
+    tab_title TEXT NOT NULL,
+    archived_at TEXT,
+    dirty INTEGER NOT NULL DEFAULT 1
+  );
+  `,
 ];
 
 export function openDb(file: string): DB {

@@ -116,6 +116,15 @@ export class BoardState {
   }
 
   /** Is this row shown in the UPCOMING section? */
+  /** The dispatcher group a truck's Gross belongs to now (null: UPCOMING / no group). */
+  grossGroupOf(truckId: string): string | null {
+    const known = new Set(this.ref.dispatchers.map((d) => d.dispatcher_id));
+    const row = this.rows.get(truckId);
+    if (row) return BoardState.inUpcoming(row, known) ? null : row.dispatcher_id;
+    const t = this.ref.trucks.find((x) => x.truck_id === truckId);
+    return t?.dispatcher_id && known.has(t.dispatcher_id) ? t.dispatcher_id : null;
+  }
+
   static inUpcoming(r: TruckRow, knownDispatchers: Set<string>): boolean {
     return (
       r.status === UPCOMING || r.dispatcher_id === null || !knownDispatchers.has(r.dispatcher_id)

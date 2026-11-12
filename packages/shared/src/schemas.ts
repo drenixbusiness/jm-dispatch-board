@@ -74,18 +74,38 @@ export const createUserSchema = z
     display_name: z.string().min(1).max(80),
     role: z.enum(ROLES),
     dispatcher_id: z.string().max(20).nullable().optional(),
+    dispatcher_ids: z.array(z.string().max(20)).max(20).optional(),
+    read_only: z.boolean().optional(),
   })
   .strict();
 
 export const patchUserSchema = z
   .object({
+    username: username.optional(),
     display_name: z.string().min(1).max(80).optional(),
     role: z.enum(ROLES).optional(),
     dispatcher_id: z.string().max(20).nullable().optional(),
+    dispatcher_ids: z.array(z.string().max(20)).max(20).optional(),
     active: z.boolean().optional(),
+    read_only: z.boolean().optional(),
     reset_password: z.literal(true).optional(),
   })
   .strict();
+
+const day = isoDay;
+
+/** GET /api/gross/history query (CEO and admin). */
+export const grossHistoryQuerySchema = z
+  .object({
+    from: day,
+    to: day,
+    dispatcher_id: z.string().max(20).optional(),
+    truck_id: z.string().max(20).optional(),
+    q: z.string().max(60).optional(),
+    group_by: z.enum(['day', 'week', 'month', 'truck', 'dispatcher']).default('week'),
+  })
+  .strict();
+export type GrossHistoryQuery = z.infer<typeof grossHistoryQuerySchema>;
 
 // Reference data (admin/ceo). Archive instead of delete: there is no DELETE route.
 export const truckCreateSchema = z

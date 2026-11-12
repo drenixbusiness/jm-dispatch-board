@@ -30,7 +30,7 @@ export function onAuthError(l: Listener): () => void {
 }
 
 export async function api<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   url: string,
   body?: unknown,
 ): Promise<T> {
