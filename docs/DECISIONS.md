@@ -18,3 +18,13 @@ Choices made where the brief was silent or ambiguous. Safest reading wins.
 - Domain logic used by both sides (counters, permissions, normalizers, ETA parser, time) lives in `packages/shared/src/domain`.
 - Request schemas (zod) check shape and hard caps. Field rules that need a specific error code (VAL-001/002/003) are in `domain/validate.ts` so the server can return the exact code.
 - Dispatcher ids are `D1`..`D7` (sort order = the old "Dispatch" number).
+
+## Domain rules (M1)
+
+- **ETA**: a time without a day means today (Central). A bare day-of-month ("06") is resolved to the nearest such date (previous, current or next month). A weekday name means the next occurrence, today included. Text in parentheses is ignored. Anything without a recognizable time is kept as `eta_raw` only (WARN-001).
+- **Money**: 0 to 10,000,000, at most 2 decimals; negative amounts are rejected (VAL-003). Thousands separators must be well-formed (`1,100`, not `1,10`).
+- **Phone**: an 11-digit number starting with 1 loses the country code.
+- **Unit**: `#` and all spaces are removed.
+- **DST**: a wall time in the spring-forward gap moves forward one hour; in the fall-back overlap the first (CDT) instant is used.
+- **UPCOMING and dispatch users**: dispatch users cannot edit a row whose status is UPCOMING or that has no dispatcher (PERM-002), and cannot set a status to UPCOMING (PERM-001), because that would move the truck out of their group. Update/afterhours/admin/ceo can.
+- The state route (`PATCH /trucks/:id/state`) accepts only working fields; identity fields (driver, unit, eq, phone) go through the admin reference routes.
