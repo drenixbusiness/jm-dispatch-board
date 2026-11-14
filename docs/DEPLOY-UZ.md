@@ -1,0 +1,150 @@
+# JM Board: hozirgi holat va serverga joylash
+
+## 1. Hozirgi holat (14.11.2026)
+
+| Qism | Holat |
+| --- | --- |
+| Kod (board, Gross, CEO/Admin sahifalari, dizayn, loglar) | Tayyor, testlar o'tadi, `main` branch'da commit qilingan |
+| Board jadvali (`1PxFsv...`) | Today, Yesterday, Gross, validation ko'chirilgan; #REF! yo'q. Board'ning texnik varaqlari (Trucks, Drivers, Dispatchers, Settings, Events...) **hali yo'q** |
+| Users jadvali (`1z-BuE...`) | Users varag'i bor: `admin` va `ceo` (vaqtinchalik parol, birinchi kirishda almashtiriladi) |
+| Logs jadvali (`1g9FVt...`) | `Logs_2026-11` varag'i bor; server ishga tushgach yozila boshlaydi |
+| Gross arxiv jadvali | Tegilmagan (siz aytganingizdek) |
+| Server | **Hali yo'q.** Board faqat sizning kompyuteringizda test ma'lumotlari bilan ishlaydi |
+
+Ishga tushirishdan oldin qolgan yagona qaror: board ulanganda **Today varag'ini o'z tuzilishida qayta yozadi**
+(ma'lumot saqlanadi, eski ko'rinish va formulalar o'rniga board'niki keladi). Shuning uchun avval
+**nusxada** sinab ko'rish tavsiya qilinadi (2-bo'lim).
+
+## 2. Haqiqiy ma'lumot bilan xavfsiz ko'rib chiqish (serverdan oldin)
+
+Asl Board jadvaliga tegmasdan, uning nusxasida board'ni o'z kompyuteringizda ishlatib ko'rasiz:
+
+1. Google Drive'da Board jadvalini oching → **File → Make a copy** → nomi "JM Board (sinov)".
+2. Nusxani `jm-board-sync@jm-board-514018.iam.gserviceaccount.com` ga **Editor** qilib ulashing.
+3. Nusxaning ID'sini menga bering (yoki `.env` da `SHEET_BOARD_ID` ni o'zingiz almashtiring).
+4. Keyin men nusxada `setup-sheets` va `migrate` ni bajarib, board'ni ulab ishga tushiraman → http://localhost:3000,
+   `admin` bilan kirasiz. Loglar haqiqiy Logs jadvaliga yoziladi.
+5. Natija yoqsa, xuddi shu qadamlar asl Board jadvalida bajariladi (yoki nusxaning o'zi asosiy bo'lib qoladi).
+
+## 3. Serverga joylash
+
+### Kerak bo'ladigan narsalar
+
+- **VPS**: Ubuntu 22.04 yoki 24.04, kamida 1 GB RAM, 1 CPU (Hetzner, DigitalOcean, Contabo...; oyiga ~5-6 $).
+- **Domen**: masalan `dispatch.joshua-llc.com`. Domen DNS'ida **A yozuvi** → serverning IP manzili.
+  (Boshqa domen bo'lsa, `deploy/Caddyfile` birinchi qatorini va `APP_ORIGIN` ni o'zgartiring.)
+- Serverga **SSH** kirish (sudo huquqli foydalanuvchi).
+- Kompyuteringizda **WSL (Ubuntu)** yoki Linux/Mac terminal: `release.sh` bash, ssh va rsync bilan ishlaydi
+  (Windows'ning oddiy PowerShell/Git Bash'ida rsync yo'q).
+- `jm-board.json` (service account kaliti) — sizda bor.
+
+### 0. Yangi serverni tayyorlash (root bilan, bir marta)
+
+Server: `87.192.234.132`, SSH port `2429`.
+
+1. Kirish va yangilash: `ssh -p 2429 root@87.192.234.132`, keyin `lsb_release -a` (Ubuntu 22.04/24.04
+   bo'lishi kerak) va `apt update && apt -y upgrade && reboot`.
+2. Root o'rniga ishlaydigan foydalanuvchi: `adduser deploy` va `usermod -aG sudo deploy`.
+3. Kompyuteringizda SSH kalit: `ssh-keygen -t ed25519`, keyin kalitni serverga nusxalash
+   (Windows'da `ssh-copy-id` yo'q, shuning uchun `type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh -p 2429 deploy@87.192.234.132 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"`).
+4. `ssh -p 2429 deploy@87.192.234.132` parolsiz kirishini tekshiring. **Shundan keyingina**
+   `/etc/ssh/sshd_config` da `PermitRootLogin no` va `PasswordAuthentication no` qo'ying va
+   `sudo systemctl restart ssh` qiling. Eski oynani yopmasdan yangi oynada kirib ko'ring.
+5. Kompyuteringizdagi `~/.ssh/config` (WSL ichida ham) ga qisqa nom qo'shing, shunda `release.sh jm` ishlaydi:
+
+```
+Host jm
+  HostName 87.192.234.132
+  Port 2429
+  User deploy
+```
+
+6. Vaqt zonasi o'zgarmaydi (UTC qoladi, board Central vaqtni o'zi hisoblaydi).
+   `install.sh` firewall'da 2429-portni avtomatik ochadi.
+
+### Oddiy yo'l: kodni yuklab, serverning o'zida build qilish (WSL kerak emas)
+
+1. Kompyuterda (PowerShell, loyiha papkasida): `scp -P 2429 data\jm-board-src.tar.gz jm-board.json root@87.192.234.132:/root/`
+2. Serverda: `mkdir -p /root/jm-src && tar -xzf /root/jm-board-src.tar.gz -C /root/jm-src && cd /root/jm-src && bash deploy/install.sh`
+3. Kalit: `mv /root/jm-board.json /etc/jm-board/sa.json && chown jm-board:jm-board /etc/jm-board/sa.json && chmod 600 /etc/jm-board/sa.json`
+4. Sozlamalar: `nano /etc/jm-board/env` (quyidagi 2-qadam).
+5. Domen: `nano /etc/caddy/Caddyfile` birinchi qatori, keyin `systemctl reload caddy`.
+6. Release: `cd /root/jm-src && bash deploy/server-release.sh`, keyin `systemctl start jm-board-health.timer jm-board-backup.timer`.
+
+Keyingi yangilanishlarda faqat 1 (yangi arxiv), 2 (`tar` qismi) va 6-qadamlar.
+
+### Qadamlar (release.sh bilan, WSL orqali)
+
+**1. Kodni serverga olib borib, bir martalik o'rnatish** (serverda):
+
+```bash
+git clone <repo> /tmp/jm-board-src     # yoki loyihani scp bilan nusxalang
+sudo bash /tmp/jm-board-src/deploy/install.sh
+```
+
+Bu Node.js 22, Caddy (HTTPS sertifikatini o'zi oladi), firewall, swap, systemd xizmatlari, health va
+backup taymerlarini o'rnatadi.
+
+**2. Sozlamalar** (serverda):
+
+```bash
+sudo nano /etc/jm-board/env
+```
+
+`.env.example` dagi maydonlarni to'ldiring: `SHEET_BOARD_ID`, `SHEET_USERS_ID`, `SHEET_LOGS_ID`,
+`SHEET_GROSS_ARCHIVE_ID` (arxivga hali yozmaslik uchun **bo'sh qoldiring**), `ADMIN_EMAIL`,
+`APP_ORIGIN=https://<domeningiz>`. Qolganlari o'zgarmaydi.
+
+**3. Service account kaliti** (kompyuteringizdan, keyin serverda):
+
+```bash
+scp jm-board.json user@SERVER_IP:/tmp/sa.json
+```
+
+```bash
+sudo mv /tmp/sa.json /etc/jm-board/sa.json && sudo chown jm-board:jm-board /etc/jm-board/sa.json && sudo chmod 600 /etc/jm-board/sa.json
+```
+
+**4. Jadvallarni tayyorlash** (bir marta, kompyuteringizdan `.env` bilan; 1-bo'limdagi qaror bilan).
+`today-export.txt` — Today'dagi truck va haydovchilar ro'yxati, uni men tayyorlab beraman:
+
+```bash
+node --env-file=.env --import tsx tools/setup-sheets/index.ts --dry-run
+node --env-file=.env --import tsx tools/setup-sheets/index.ts
+node --env-file=.env --import tsx tools/migrate/index.ts --file today-export.txt --dry-run
+node --env-file=.env --import tsx tools/migrate/index.ts --file today-export.txt
+```
+
+**5. Release** (kompyuteringizdan, WSL terminalida, loyiha papkasida):
+
+```bash
+deploy/release.sh user@SERVER_IP
+```
+
+Build qiladi, testlarni o'tkazadi, serverga yuklaydi, xizmatni qayta ishga tushiradi; `/health` javob
+bermasa avtomatik eski versiyaga qaytaradi.
+
+**6. Taymerlarni yoqish** (serverda, bir marta):
+
+```bash
+sudo systemctl start jm-board-health.timer jm-board-backup.timer
+```
+
+**7. Tekshirish**: `https://<domeningiz>` → `admin` bilan kiring → yangi parol qo'ying →
+Admin → Users'da dispatcher va updater'larni yarating. Logs jadvalida yozuvlar paydo bo'ladi.
+
+### Keyingi yangilanishlar
+
+Kodni o'zgartirgandan keyin faqat `deploy/release.sh user@SERVER_IP`. Orqaga qaytarish:
+`sudo /opt/jm-board/current/deploy/rollback.sh`.
+
+### Kundalik tekshiruv
+
+| Nima | Buyruq (serverda) |
+| --- | --- |
+| Ishlayaptimi | `curl -s http://127.0.0.1:3000/health` |
+| Xizmat holati | `systemctl status jm-board` |
+| Oxirgi xatolar | `journalctl -u jm-board -n 100` |
+| Backuplar | `/var/lib/jm-board/backups/` |
+
+Batafsil: `docs/RUNBOOK.md`.

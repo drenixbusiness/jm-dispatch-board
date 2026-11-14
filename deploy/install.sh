@@ -64,6 +64,12 @@ systemctl reload caddy || true
 
 echo "== firewall"
 ufw allow OpenSSH >/dev/null
+# SSH may listen on a non-standard port: allow every port sshd is configured with, so enabling
+# the firewall never locks you out.
+for p in $(sshd -T 2>/dev/null | awk '$1=="port"{print $2}'); do
+  ufw allow "$p/tcp" >/dev/null
+  echo "  allowed SSH port $p"
+done
 ufw allow 80/tcp >/dev/null
 ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null

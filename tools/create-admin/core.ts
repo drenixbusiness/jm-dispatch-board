@@ -12,7 +12,7 @@ export async function createAdmin(
   usersId: string,
   username: string,
   password: string,
-  opts: { dryRun: boolean; role?: 'admin' | 'ceo'; displayName?: string },
+  opts: { dryRun: boolean; role?: 'admin' | 'ceo'; displayName?: string; mustChange?: boolean },
 ): Promise<string> {
   const u = username.trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,32}$/.test(u))
@@ -45,7 +45,7 @@ export async function createAdmin(
     role: opts.role ?? 'admin',
     dispatcher_id: '',
     active: 'TRUE',
-    must_change_password: 'FALSE',
+    must_change_password: opts.mustChange ? 'TRUE' : 'FALSE',
     created_at: now,
     updated_at: now,
   };
