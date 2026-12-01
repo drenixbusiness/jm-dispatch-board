@@ -2,6 +2,22 @@ import { AlertOctagon, Inbox, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ApiError } from '../lib/api';
 
+/** The same screen index.html shows before the script runs, so starting up does not flash. */
+export function Boot() {
+  return (
+    <div className="boot" role="status" aria-label="Starting">
+      <div className="bg-fields" aria-hidden>
+        <i className="f1" />
+        <i className="f2" />
+        <i className="f3" />
+        <i className="f4" />
+        <i className="f5" />
+      </div>
+      <img className="boot-mark" src="/jm-mark.png" alt="" width={63} height={26} />
+    </div>
+  );
+}
+
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="grid flex-1 place-items-center p-10 text-muted" role="status">

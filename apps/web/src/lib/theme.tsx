@@ -40,6 +40,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const resolved: Resolved = pref === 'system' ? sys : pref;
   useEffect(() => {
     document.documentElement.dataset.theme = resolved;
+    // Phone browser bar in the page's background color.
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', resolved === 'dark' ? '#0a110f' : '#cfe2dc');
   }, [resolved]);
   const value = useMemo(
     () => ({

@@ -16,6 +16,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BoardResponse, Mode, SyncStatus, TruckRow, WorkingField } from '@jm/shared';
 import { api, ApiError } from './api';
+import { takeEarlyBoard } from './boot';
 import { StreamClient } from './sse';
 import { useMe } from './auth';
 import { useToast } from './toast';
@@ -84,7 +85,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
   const q = useQuery({
     queryKey: ['board'],
-    queryFn: () => api<BoardResponse>('GET', '/board'),
+    // The first load uses the request started at boot; later loads ask the API.
+    queryFn: async () => (await takeEarlyBoard()) ?? api<BoardResponse>('GET', '/board'),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });

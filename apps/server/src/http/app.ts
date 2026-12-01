@@ -7,8 +7,9 @@ import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fstatic from '@fastify/static';
-import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ZodError, type ZodType } from 'zod';
 import { ERRORS, uiText, type ErrorCode } from '@jm/shared';
 import { AppError } from '../core/service.js';
@@ -16,6 +17,21 @@ import { SheetsUnavailable } from '../sync/sheetops.js';
 import { REDACT_PATHS } from '../core/opslog.js';
 import type { AppContext } from './context.js';
 import { registerRoutes } from './routes.js';
+
+/**
+ * CSP sources for the inline <script>s of the built index.html (only the tiny theme script that
+ * applies dark mode before the first paint). Any other inline script stays blocked.
+ */
+export function inlineScriptHashes(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+    out.push(
+      `'sha256-${createHash('sha256')
+        .update(m[1] ?? '')
+        .digest('base64')}'`,
+    );
+  return out;
+}
 
 export function sendError(
   reply: FastifyReply,
@@ -69,13 +85,17 @@ export async function buildApp(
     trustProxy: '127.0.0.1',
   });
 
+  const indexHtml = ctx.cfg.webRoot ? join(ctx.cfg.webRoot, 'index.html') : null;
+  const scriptHashes =
+    indexHtml && existsSync(indexHtml) ? inlineScriptHashes(readFileSync(indexHtml, 'utf8')) : [];
+
   await app.register(cookie);
   await app.register(helmet, {
     contentSecurityPolicy: {
       useDefaults: false,
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        scriptSrc: ["'self'", ...scriptHashes],
         styleSrc: ["'self'"],
         imgSrc: ["'self'"],
         fontSrc: ["'self'"],
@@ -234,6 +254,8 @@ export async function buildApp(
       root: ctx.cfg.webRoot,
       wildcard: false, // files are registered at startup; restart after a new build (release.sh does)
       index: false,
+      // The build writes .br and .gz next to each text file: sent as they are when accepted.
+      preCompressed: true,
       setHeaders: (res, path) => {
         if (path.includes('assets'))
           res.header('cache-control', 'public, max-age=31536000, immutable');

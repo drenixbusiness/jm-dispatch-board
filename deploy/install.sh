@@ -72,6 +72,8 @@ for p in $(sshd -T 2>/dev/null | awk '$1=="port"{print $2}'); do
 done
 ufw allow 80/tcp >/dev/null
 ufw allow 443/tcp >/dev/null
+# HTTP/3 (QUIC): Caddy answers on UDP 443 too; faster first connection, especially on phones.
+ufw allow 443/udp >/dev/null
 ufw --force enable >/dev/null
 
 echo "== systemd units"

@@ -249,7 +249,7 @@ export function UsersTab() {
 
   return (
     <div className="panel">
-      <div className="flex items-center justify-between gap-3 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3">
         <div className="font-medium">{users.data?.items.length} users</div>
         <input
           className="input input-sm ml-auto w-[220px]"

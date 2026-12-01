@@ -21,7 +21,7 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
-          className="dialog-content panel max-h-[90vh] overflow-auto"
+          className="dialog-content glass-float max-h-[90dvh] overflow-auto"
           style={wide ? { width: 'min(620px, calc(100vw - 32px))' } : undefined}
         >
           <Dialog.Title className="mb-3 font-serif text-[18px]">{title}</Dialog.Title>

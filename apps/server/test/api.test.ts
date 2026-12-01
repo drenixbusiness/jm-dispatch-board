@@ -136,6 +136,18 @@ describe('auth', () => {
   });
 });
 
+describe('content security policy', () => {
+  it('allows exactly the inline scripts of index.html, by hash', async () => {
+    const { inlineScriptHashes } = await import('../src/http/app.js');
+    const { createHash } = await import('node:crypto');
+    const code = "try{document.documentElement.dataset.theme='dark'}catch(e){}";
+    const html = `<head><script>${code}</script><script type="module" src="/a.js"></script></head>`;
+    const sha = createHash('sha256').update(code).digest('base64');
+    expect(inlineScriptHashes(html)).toEqual([`'sha256-${sha}'`]);
+    expect(inlineScriptHashes('<p>no scripts</p>')).toEqual([]);
+  });
+});
+
 describe('CSRF and origin', () => {
   it('rejects a mutating request without X-CSRF or with a foreign Origin', async () => {
     const api = await makeApi();

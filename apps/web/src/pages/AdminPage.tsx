@@ -33,14 +33,18 @@ export function AdminPage() {
   return (
     <>
       <TopBar title="Admin">
-        <div role="tablist" className="flex gap-1">
+        <div
+          role="tablist"
+          aria-label="Admin sections"
+          className="seg no-scrollbar max-w-full overflow-x-auto"
+        >
           {tabs.map(([k, l]) => (
             <button
               key={k}
               role="tab"
               aria-selected={tab === k}
               data-active={tab === k}
-              className="tab"
+              className="max-sm:!h-9"
               onClick={() => setTab(k)}
             >
               {l}
@@ -48,7 +52,7 @@ export function AdminPage() {
           ))}
         </div>
       </TopBar>
-      <div className="m-3 flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3 pb-4 pt-2 sm:px-6 sm:pb-6">
         {tab === 'users' && <UsersTab />}
         {tab === 'metrics' && can(me.user.role, 'admin.metrics') && <MetricsTab />}
         {tab === 'ref' && <RefTab />}

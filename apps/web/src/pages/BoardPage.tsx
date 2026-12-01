@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   canEditTruckRow,
@@ -10,12 +10,16 @@ import {
   type Counters,
   type TruckRow,
 } from '@jm/shared';
-import { BoardGrid } from '../components/BoardGrid';
 import { GlassBoard } from '../components/GlassBoard';
 import { TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
+
+// The spreadsheet grid (and its table library) loads only when Sheet view is opened.
+const BoardGrid = lazy(() =>
+  import('../components/BoardGrid').then((m) => ({ default: m.BoardGrid })),
+);
 
 const ORDER: (keyof Counters)[] = [
   'ready',
@@ -89,7 +93,11 @@ export function BoardPage() {
           Board view
         </button>
       </TopBar>
-      <div className="mx-3 mt-3 flex flex-wrap gap-1.5" role="toolbar" aria-label="Counters">
+      <div
+        className="mx-3 mt-2 flex flex-wrap gap-1.5 sm:mx-6"
+        role="toolbar"
+        aria-label="Counters"
+      >
         {ORDER.map((k) => {
           const active = f === k;
           return (
@@ -125,21 +133,23 @@ export function BoardPage() {
           </button>
         )}
       </div>
-      <div className="m-3 flex min-h-0 flex-1 flex-col">
-        <BoardGrid
-          rows={rows}
-          groups={live.board.groups}
-          planReachValue={live.board.plan_reach}
-          canEditRow={canEdit}
-          editableFields={editableFields(me.user)}
-          allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
-          cells={live.cells}
-          flashes={live.flashes}
-          remote={live.remote}
-          onEdit={(t, field, v) => void live.editCell(t, field, v)}
-          focusGroup={group}
-          testId="board-grid"
-        />
+      <div className="mx-3 mb-3 mt-3 flex min-h-0 flex-1 flex-col sm:mx-6 sm:mb-6">
+        <Suspense fallback={<Loading label="Loading sheet view…" />}>
+          <BoardGrid
+            rows={rows}
+            groups={live.board.groups}
+            planReachValue={live.board.plan_reach}
+            canEditRow={canEdit}
+            editableFields={editableFields(me.user)}
+            allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
+            cells={live.cells}
+            flashes={live.flashes}
+            remote={live.remote}
+            onEdit={(t, field, v) => void live.editCell(t, field, v)}
+            focusGroup={group}
+            testId="board-grid"
+          />
+        </Suspense>
       </div>
     </>
   );

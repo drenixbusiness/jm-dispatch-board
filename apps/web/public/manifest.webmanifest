@@ -1,0 +1,14 @@
+{
+  "name": "JM Board",
+  "short_name": "JM Board",
+  "description": "Live dispatch board",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#cfe2dc",
+  "theme_color": "#cfe2dc",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

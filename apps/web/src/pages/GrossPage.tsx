@@ -1,12 +1,15 @@
 /**
- * Weekly Gross (Mon-Sun, Central). Per truck 3 rows: amount, miles or day status, load ref.
+ * Weekly Gross (Mon-Sun, Central). Per truck and day: amount, miles or a day status, load ref.
  * Everyone sees every group. A dispatcher changes only the drivers of their own group, and only
  * in the current week (past weeks are closed and archived). Admin and CEO change any week.
  * Update and afterhours only look. Last write wins; every change is an Events row.
+ *
+ * Desktop: one grid for the week (sticky header row and driver column). Phones: one day at a
+ * time, a card per truck with large fields.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   addDays,
@@ -18,28 +21,60 @@ import {
   isAdmin,
   mondayOf,
   type GrossDaily,
+  type GrossStats,
   type GrossWeekResponse,
 } from '@jm/shared';
-import { TopBar } from '../components/Shell';
+import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
 import { useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
+import { PHONE, useMedia } from '../lib/media';
 import { useToast } from '../lib/toast';
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_LABEL: Record<string, string> = {
+  ENROUTE: 'Enroute',
+  HOME: 'Home',
+  SHOP: 'Shop',
+  REST: 'Rest',
+  VACATION: 'Vacation',
+  STUCK: 'Stuck',
+  NO_LOAD: 'No load',
+  LOAD_ISSUE: 'Load issue',
+};
+/** Short labels that fit the 46 px day status control. */
+const DAY_SHORT: Record<string, string> = {
+  ENROUTE: 'ENR',
+  HOME: 'HOME',
+  SHOP: 'SHOP',
+  REST: 'REST',
+  VACATION: 'VAC',
+  STUCK: 'STUCK',
+  NO_LOAD: 'NO LD',
+  LOAD_ISSUE: 'ISSUE',
+};
+/** Driver column width; the sticky truck column starts right after it. */
+const DRIVER_W = 156;
+
+const money = (n: number | null | undefined) =>
+  n === null || n === undefined ? '' : formatMoney(n).replace(/\.00$/, '');
 
 function GrossInput({
   value,
-  mono,
+  num,
   placeholder,
   onCommit,
   label,
+  inputMode,
+  big,
 }: {
   value: string;
-  mono?: boolean;
+  num?: boolean;
   placeholder?: string;
   label: string;
+  inputMode?: 'decimal' | 'numeric' | 'text';
+  big?: boolean;
   onCommit: (v: string) => void;
 }) {
   const [v, setV] = useState<string | null>(null);
@@ -47,9 +82,12 @@ function GrossInput({
   return (
     <input
       aria-label={label}
-      className={`input input-sm ${mono ? 'mono text-right' : ''}`}
+      className={`gross-input ${num ? 'num' : ''} ${big ? '!h-11 !rounded-[12px] !px-3' : ''}`}
       value={shown}
       placeholder={placeholder}
+      inputMode={inputMode}
+      enterKeyHint="done"
+      autoComplete="off"
       onChange={(e) => setV(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
@@ -66,18 +104,179 @@ function GrossInput({
   );
 }
 
-/** Read-only view of one day (amount, miles/status, load). */
-function DayView({ e }: { e: GrossDaily | undefined }) {
-  if (!e) return <span className="text-muted">·</span>;
+/** Day status: a compact label with the real <select> over it (native list on phones). */
+function DayStatusSelect({
+  value,
+  label,
+  big,
+  onChange,
+}: {
+  value: string | null;
+  label: string;
+  big?: boolean;
+  onChange: (v: string | null) => void;
+}) {
   return (
-    <div className="flex flex-col gap-0.5 text-[12px]">
-      <span className="mono text-right">{e.amount === null ? '' : formatMoney(e.amount)}</span>
-      <span className="mono text-right text-text-2">
-        {e.miles !== null ? `${e.miles} mi` : ''}
-        {e.day_status ? ` ${e.day_status}` : ''}
+    <span
+      className={`day-status ${big ? '!h-11 !min-w-[104px] !rounded-[12px] !text-[12px]' : ''}`}
+      data-set={value ? 'true' : 'false'}
+    >
+      <span aria-hidden>
+        {value ? (big ? DAY_LABEL[value] : DAY_SHORT[value]) : big ? 'Day status' : '—'}
       </span>
-      {e.load_ref && <span className="mono truncate text-muted">{e.load_ref}</span>}
+      <ChevronDown size={big ? 14 : 10} aria-hidden className="flex-none opacity-60" />
+      <select
+        aria-label={label}
+        value={value ?? ''}
+        title={value ? DAY_LABEL[value] : 'Day status'}
+        onChange={(e) => onChange(e.target.value || null)}
+      >
+        <option value="">No day status</option>
+        {DAY_STATUSES.map((x) => (
+          <option key={x} value={x}>
+            {DAY_LABEL[x] ?? x}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+/** Read-only view of one day (amount, miles and status, load). */
+function DayView({ e }: { e: GrossDaily | undefined }) {
+  if (!e || (e.amount === null && e.miles === null && !e.day_status && !e.load_ref))
+    return (
+      <span className="block pt-1 text-center text-faint" aria-label="No entry">
+        ·
+      </span>
+    );
+  return (
+    <div className="flex flex-col gap-0.5 px-1 pt-1 text-[12px]">
+      <span className="mono text-right font-medium">{money(e.amount)}</span>
+      <span className="flex items-center justify-end gap-1 text-[11px] text-text-2">
+        {e.miles !== null && <span className="mono">{e.miles} mi</span>}
+        {e.day_status && (
+          <span
+            className="rounded-[5px] bg-accent-soft px-1 py-px text-[9.5px] font-semibold text-accent"
+            title={DAY_LABEL[e.day_status]}
+          >
+            {DAY_SHORT[e.day_status]}
+          </span>
+        )}
+      </span>
+      {e.load_ref && (
+        <span className="mono truncate text-right text-[11px] text-muted" title={e.load_ref}>
+          {e.load_ref}
+        </span>
+      )}
     </div>
+  );
+}
+
+function WeekStats({ s, plan, folded }: { s: GrossStats; plan: number; folded?: boolean }) {
+  const big: [string, string | null][] = [
+    ['Gross', s.total_gross ? money(s.total_gross) : null],
+    ['Avg active trucks', s.avg_active === null ? null : String(s.avg_active)],
+    ['Total miles', s.total_miles ? s.total_miles.toLocaleString('en-US') : null],
+    ['Gross per active truck', s.gross_per_active === null ? null : money(s.gross_per_active)],
+    ['RPM', s.rpm === null ? null : `$${s.rpm.toFixed(2)}`],
+  ];
+  const days: [string, number][] = [
+    ['Enroute', s.enroute],
+    ['No loads', s.no_load],
+    ['Load issue', s.load_issue],
+    ['Stuck', s.stuck],
+    ['Home', s.home],
+    ['Shop', s.shop],
+    ['Rest', s.rest],
+    ['Vacation', s.vacation],
+  ];
+  const body = (
+    <>
+      <div className="grid min-w-0 flex-[3_1_560px] grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
+        {big.map(([l, v]) => (
+          <div key={l} className="flex min-w-0 flex-col gap-1">
+            <span className="truncate text-[11.5px] text-muted">{l}</span>
+            <span className="text-[18px] font-semibold leading-none tracking-[-0.02em] tabular-nums">
+              {v ?? <span className="text-faint">—</span>}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div
+        className="flex min-w-0 flex-[2_1_340px] flex-wrap items-center gap-1.5"
+        aria-label="Truck-days by day status"
+      >
+        {days.map(([l, n]) => (
+          <span
+            key={l}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-[12px] px-2.5 text-[11.5px] ${
+              n ? 'bg-accent-soft text-text' : 'bg-[var(--seg)] text-muted'
+            }`}
+          >
+            {l} <b className="font-semibold tabular-nums">{n}</b>
+          </span>
+        ))}
+        <span className="basis-full text-[11px] text-muted">
+          Plan reach = week total − {money(plan)}.
+        </span>
+      </div>
+    </>
+  );
+  // Phones: folded, with the week's gross on the summary line.
+  if (folded)
+    return (
+      <details className="panel group flex-none !rounded-[18px]" aria-label="Week statistics">
+        <summary className="flex h-12 cursor-pointer list-none items-center gap-2 px-4 [&::-webkit-details-marker]:hidden">
+          <span className="font-semibold">Week stats</span>
+          <span className="text-[12.5px] text-muted">
+            Gross{' '}
+            <b className="font-semibold text-text tabular-nums">
+              {s.total_gross ? money(s.total_gross) : '—'}
+            </b>
+          </span>
+          <ChevronDown
+            size={16}
+            className="ml-auto text-muted transition-transform group-open:rotate-180"
+            aria-hidden
+          />
+        </summary>
+        <div className="flex flex-wrap gap-x-6 gap-y-3 border-t border-line px-4 py-3">{body}</div>
+      </details>
+    );
+  return (
+    <section
+      aria-label="Week statistics"
+      className="panel flex flex-none flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3"
+    >
+      {body}
+    </section>
+  );
+}
+
+function Select({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="select-wrap">
+      <select
+        aria-label={label}
+        className="input input-sm h-8 rounded-[16px] pl-3 max-sm:h-10"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {children}
+      </select>
+      <ChevronDown size={14} />
+    </span>
   );
 }
 
@@ -92,6 +291,7 @@ export function GrossPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const live = useLive();
+  const phone = useMedia(PHONE);
   const q = useQuery({
     queryKey: ['gross', week],
     queryFn: () => api<GrossWeekResponse>('GET', `/gross?week=${week}`),
@@ -104,10 +304,18 @@ export function GrossPage() {
   };
   const offline = live.mode === 'SHEET' || !live.online;
   const closed = week < thisMonday;
+  // Phones show one day: today in the current week, Monday otherwise.
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const day =
+    pickedDay && pickedDay >= week && pickedDay <= addDays(week, 6)
+      ? pickedDay
+      : week === thisMonday
+        ? today
+        : week;
 
-  const save = async (day: string, truck: string, body: Record<string, unknown>) => {
+  const save = async (d: string, truck: string, body: Record<string, unknown>) => {
     try {
-      const row = await api<GrossDaily>('PUT', `/gross/${day}/${truck}`, {
+      const row = await api<GrossDaily>('PUT', `/gross/${d}/${truck}`, {
         request_id: crypto.randomUUID(),
         ...body,
       });
@@ -116,7 +324,7 @@ export function GrossPage() {
           ? {
               ...w,
               entries: [
-                ...w.entries.filter((e) => !(e.work_day === day && e.truck_id === truck)),
+                ...w.entries.filter((e) => !(e.work_day === d && e.truck_id === truck)),
                 row,
               ],
             }
@@ -137,21 +345,18 @@ export function GrossPage() {
       return g.dispatcher_id === scope;
     });
   }, [q.data, scope, user.dispatcher_id]);
+  const byKey = useMemo(() => {
+    const m = new Map<string, GrossDaily>();
+    for (const e of q.data?.entries ?? []) m.set(`${e.work_day}|${e.truck_id}`, e);
+    return m;
+  }, [q.data]);
 
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const w = q.data;
-  const entry = (d: string, t: string) =>
-    w.entries.find((e) => e.work_day === d && e.truck_id === t);
+  const entry = (d: string, t: string) => byKey.get(`${d}|${t}`);
   const canEdit = (dispatcherId: string | null) =>
     !offline && checkGrossEdit(user, dispatcherId, week, thisMonday) === null;
-  const s = w.stats;
-  const stat = (label: string, v: string | number | null) => (
-    <div className="flex justify-between gap-3 border-b border-line py-1.5">
-      <span className="text-muted">{label}</span>
-      <span className="mono">{v === null || v === '' ? '' : v}</span>
-    </div>
-  );
   const note = user.read_only
     ? 'Your account is view-only.'
     : user.role === 'update' || user.role === 'afterhours'
@@ -163,71 +368,232 @@ export function GrossPage() {
           : user.role === 'dispatch'
             ? 'You can change the drivers of your own group. Other groups are view only.'
             : null;
+  const planCls = (n: number | null) => (n === null ? '' : n < 0 ? 'text-danger' : 'text-ok');
+
+  const header = (
+    <TopBar
+      title="Gross"
+      subtitle={`${formatDayUS(w.days[0] as string)} – ${formatDayUS(w.days[6] as string)} · new week every Monday 00:00 CT`}
+    >
+      <div className="flex items-center gap-1">
+        <button
+          className="btn btn-sm !w-8 !justify-center !px-0 max-sm:!size-10"
+          onClick={() => setParam('week', addDays(week, -7))}
+          aria-label="Previous week"
+          title="Previous week"
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <button
+          className="btn btn-sm !w-8 !justify-center !px-0 max-sm:!size-10"
+          onClick={() => setParam('week', addDays(week, 7))}
+          aria-label="Next week"
+          title="Next week"
+        >
+          <ChevronRight size={15} />
+        </button>
+      </div>
+      <button
+        className="btn btn-sm max-sm:!h-10"
+        onClick={() => setParam('week', null)}
+        disabled={week === thisMonday}
+      >
+        This week
+      </button>
+      {closed && (
+        <span className="inline-flex h-7 items-center gap-1 rounded-[14px] bg-[var(--seg)] px-2.5 text-[11.5px] font-medium text-text-2">
+          <Lock size={11} /> Closed
+        </span>
+      )}
+      <Select label="Show group" value={scope} onChange={(v) => setParam('scope', v)}>
+        {user.role === 'dispatch' && <option value="mine">My drivers</option>}
+        <option value="all">All groups</option>
+        {w.groups
+          .filter((g) => g.dispatcher_id)
+          .map((g) => (
+            <option key={g.dispatcher_id} value={g.dispatcher_id as string}>
+              {titleCase(g.label)}
+            </option>
+          ))}
+      </Select>
+    </TopBar>
+  );
+
+  const noteBar = note && (
+    <div className="mx-3 mt-1 flex items-center gap-2 text-[12px] text-text-2 sm:mx-6" role="note">
+      <Lock size={12} className="flex-none text-muted" />
+      {note}
+    </div>
+  );
+
+  if (phone)
+    return (
+      <>
+        {header}
+        {noteBar}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3" data-testid="gross-days">
+          <div className="flex flex-col gap-3">
+            <div
+              className="seg no-scrollbar overflow-x-auto"
+              role="tablist"
+              aria-label="Day of the week"
+            >
+              {w.days.map((d, i) => (
+                <button
+                  key={d}
+                  role="tab"
+                  aria-selected={d === day}
+                  onClick={() => setPickedDay(d)}
+                  className="!h-12 min-w-[44px] flex-1 !px-1"
+                >
+                  <span className="flex flex-col items-center leading-[1.15]">
+                    <span className="text-[11px]">{DAY_NAMES[i]}</span>
+                    <span className="text-[14px] font-semibold tabular-nums">
+                      {Number(d.slice(8))}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <WeekStats s={w.stats} plan={w.plan_reach} folded />
+            {groups.map((g) => {
+              const trucks = w.trucks.filter((t) => t.dispatcher_id === g.dispatcher_id);
+              if (trucks.length === 0) return null;
+              const editable = canEdit(g.dispatcher_id);
+              return (
+                <section key={`g-${g.label}`} className="flex flex-col gap-2" aria-label={g.label}>
+                  <span className="flex items-center gap-1.5 px-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-text-2">
+                    {!editable && <Lock size={11} aria-label="read-only" />}
+                    {g.label}
+                  </span>
+                  {trucks.map((t) => {
+                    const e = entry(day, t.truck_id);
+                    return (
+                      <div
+                        key={t.truck_id}
+                        data-truck={t.truck_id}
+                        aria-readonly={!editable || undefined}
+                        className="panel flex flex-col gap-2.5 !rounded-[18px] p-3"
+                      >
+                        <div className="flex items-start gap-2">
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate font-semibold">{titleCase(t.driver)}</span>
+                            <span className="text-[12px] text-muted">
+                              Unit <span className="mono text-text">{t.unit}</span>
+                            </span>
+                          </span>
+                          <span className="flex flex-col items-end text-[12px]">
+                            <span className="text-muted">
+                              Week{' '}
+                              <b className="mono font-semibold text-text">
+                                {t.total ? money(t.total) : '—'}
+                              </b>
+                            </span>
+                            {t.plan_reach !== null && (
+                              <span className={`mono ${planCls(t.plan_reach)}`}>
+                                {t.plan_reach > 0 ? '+' : ''}
+                                {money(t.plan_reach)}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {editable ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <GrossInput
+                              big
+                              num
+                              label={`Amount ${t.truck_id} ${day}`}
+                              placeholder="Amount $"
+                              inputMode="decimal"
+                              value={
+                                e?.amount === null || e?.amount === undefined
+                                  ? ''
+                                  : String(e.amount)
+                              }
+                              onCommit={(v) => void save(day, t.truck_id, { amount: v })}
+                            />
+                            <GrossInput
+                              big
+                              num
+                              label={`Miles ${t.truck_id} ${day}`}
+                              placeholder="Miles"
+                              inputMode="numeric"
+                              value={
+                                e?.miles === null || e?.miles === undefined ? '' : String(e.miles)
+                              }
+                              onCommit={(v) => void save(day, t.truck_id, { miles: v })}
+                            />
+                            <GrossInput
+                              big
+                              label={`Load ${t.truck_id} ${day}`}
+                              placeholder="Load #"
+                              value={e?.load_ref ?? ''}
+                              onCommit={(v) => void save(day, t.truck_id, { load_ref: v })}
+                            />
+                            <DayStatusSelect
+                              big
+                              label={`Day status ${t.truck_id} ${day}`}
+                              value={e?.day_status ?? null}
+                              onChange={(v) => void save(day, t.truck_id, { day_status: v })}
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-[12px] bg-[var(--seg)] px-3 py-2 text-[12.5px]">
+                            <span className="text-muted">Amount</span>
+                            <span className="mono text-right">{money(e?.amount) || '—'}</span>
+                            <span className="text-muted">Miles</span>
+                            <span className="mono text-right">{e?.miles ?? '—'}</span>
+                            <span className="text-muted">Day status</span>
+                            <span className="text-right">
+                              {e?.day_status ? DAY_LABEL[e.day_status] : '—'}
+                            </span>
+                            <span className="text-muted">Load</span>
+                            <span className="mono truncate text-right">{e?.load_ref || '—'}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </>
+    );
 
   return (
     <>
-      <TopBar title="Gross">
-        <button
-          className="btn btn-sm"
-          onClick={() => setParam('week', addDays(week, -7))}
-          aria-label="Previous week"
-        >
-          <ChevronLeft size={14} />
-        </button>
-        <span className="mono">
-          {formatDayUS(w.days[0] as string)} – {formatDayUS(w.days[6] as string)}
-        </span>
-        <button
-          className="btn btn-sm"
-          onClick={() => setParam('week', addDays(week, 7))}
-          aria-label="Next week"
-        >
-          <ChevronRight size={14} />
-        </button>
-        <button className="btn btn-sm" onClick={() => setParam('week', null)}>
-          This week
-        </button>
-        {closed && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-text-2">
-            <Lock size={11} /> Closed
-          </span>
-        )}
-        <select
-          aria-label="Show group"
-          className="input input-sm ml-2 w-auto"
-          value={scope}
-          onChange={(e) => setParam('scope', e.target.value)}
-        >
-          {user.role === 'dispatch' && <option value="mine">My drivers</option>}
-          <option value="all">All groups</option>
-          {w.groups
-            .filter((g) => g.dispatcher_id)
-            .map((g) => (
-              <option key={g.dispatcher_id} value={g.dispatcher_id as string}>
-                {g.label}
-              </option>
-            ))}
-        </select>
-      </TopBar>
-      {note && (
-        <div className="mx-3 mt-3 text-[12px] text-text-2" role="note">
-          {note}
-        </div>
-      )}
-      <div className="m-3 flex min-h-0 flex-1 gap-3">
-        <div className="panel min-h-0 flex-1 overflow-auto">
-          <table className="data-table" data-testid="gross-table">
+      {header}
+      {noteBar}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 sm:px-6 sm:pb-6">
+        <WeekStats s={w.stats} plan={w.plan_reach} />
+        <div className="panel min-h-0 flex-1 overflow-auto !rounded-[18px]">
+          <table
+            className="gross-table"
+            data-testid="gross-table"
+            style={{ minWidth: 1080, '--driver-w': `${DRIVER_W}px` } as CSSProperties}
+          >
+            <colgroup>
+              <col style={{ width: DRIVER_W }} />
+              <col style={{ width: 54 }} />
+              {w.days.map((d) => (
+                <col key={d} />
+              ))}
+              <col style={{ width: 86 }} />
+              <col style={{ width: 86 }} />
+            </colgroup>
             <thead>
               <tr>
-                <th className="w-[170px]">Driver Name</th>
-                <th className="w-[60px]">Truck #</th>
+                <th className="col-driver">Driver</th>
+                <th className="col-unit">Truck #</th>
                 {w.days.map((d, i) => (
-                  <th key={d} className="min-w-[110px]">
+                  <th key={d} className={d === today ? '!text-accent' : ''}>
                     {DAY_NAMES[i]} {d.slice(5).replace('-', '/')}
                   </th>
                 ))}
-                <th className="text-right">Total</th>
-                <th className="text-right">Plan Reach</th>
+                <th className="!text-right">Total</th>
+                <th className="!pr-3.5 !text-right">Plan reach</th>
               </tr>
             </thead>
             <tbody>
@@ -236,11 +602,14 @@ export function GrossPage() {
                 if (trucks.length === 0) return null;
                 const editable = canEdit(g.dispatcher_id);
                 return [
-                  <tr key={`g-${g.label}`}>
-                    <td colSpan={11} className="bg-surface-2 font-medium text-text-2">
-                      <span className="inline-flex items-center gap-1.5">
+                  <tr key={`g-${g.label}`} className="gross-group">
+                    <td colSpan={11}>
+                      <span className="sticky left-3.5 inline-flex items-center gap-1.5">
                         {!editable && <Lock size={11} aria-label="read-only" />}
                         {g.label}
+                        <span className="font-medium normal-case tracking-normal text-muted">
+                          · {trucks.length} {trucks.length === 1 ? 'truck' : 'trucks'}
+                        </span>
                       </span>
                     </td>
                   </tr>,
@@ -250,23 +619,30 @@ export function GrossPage() {
                       data-truck={t.truck_id}
                       aria-readonly={!editable || undefined}
                     >
-                      <td className="align-top whitespace-nowrap">{t.driver}</td>
-                      <td className="mono align-top">{t.unit}</td>
+                      <td className="col-driver">
+                        <span className="block truncate pt-1 font-medium" title={t.driver}>
+                          {titleCase(t.driver)}
+                        </span>
+                      </td>
+                      <td className="col-unit mono">
+                        <span className="block pt-1">{t.unit}</span>
+                      </td>
                       {w.days.map((d) => {
                         const e = entry(d, t.truck_id);
                         if (!editable)
                           return (
-                            <td key={d} className="align-top">
+                            <td key={d}>
                               <DayView e={e} />
                             </td>
                           );
                         return (
-                          <td key={d} className="align-top">
+                          <td key={d}>
                             <div className="flex flex-col gap-1">
                               <GrossInput
                                 label={`Amount ${t.truck_id} ${d}`}
-                                mono
+                                num
                                 placeholder="$"
+                                inputMode="decimal"
                                 value={
                                   e?.amount === null || e?.amount === undefined
                                     ? ''
@@ -277,8 +653,9 @@ export function GrossPage() {
                               <div className="flex gap-1">
                                 <GrossInput
                                   label={`Miles ${t.truck_id} ${d}`}
-                                  mono
+                                  num
                                   placeholder="mi"
+                                  inputMode="numeric"
                                   value={
                                     e?.miles === null || e?.miles === undefined
                                       ? ''
@@ -286,28 +663,12 @@ export function GrossPage() {
                                   }
                                   onCommit={(v) => void save(d, t.truck_id, { miles: v })}
                                 />
-                                <select
-                                  aria-label={`Day status ${t.truck_id} ${d}`}
-                                  className="input input-sm w-[34px] px-0"
-                                  value={e?.day_status ?? ''}
-                                  title={e?.day_status ?? 'Day status'}
-                                  onChange={(ev) =>
-                                    void save(d, t.truck_id, {
-                                      day_status: ev.target.value || null,
-                                    })
-                                  }
-                                >
-                                  <option value="">—</option>
-                                  {DAY_STATUSES.map((x) => (
-                                    <option key={x} value={x}>
-                                      {x}
-                                    </option>
-                                  ))}
-                                </select>
+                                <DayStatusSelect
+                                  label={`Day status ${t.truck_id} ${d}`}
+                                  value={e?.day_status ?? null}
+                                  onChange={(v) => void save(d, t.truck_id, { day_status: v })}
+                                />
                               </div>
-                              {e?.day_status && (
-                                <span className="text-[10px] text-muted">{e.day_status}</span>
-                              )}
                               <GrossInput
                                 label={`Load ${t.truck_id} ${d}`}
                                 placeholder="load #"
@@ -318,13 +679,17 @@ export function GrossPage() {
                           </td>
                         );
                       })}
-                      <td className="mono text-right align-top">
-                        {t.total ? formatMoney(t.total) : ''}
+                      <td className="mono text-right">
+                        <span className="block pt-1 font-medium">
+                          {t.total ? money(t.total) : <span className="text-faint">—</span>}
+                        </span>
                       </td>
-                      <td
-                        className={`mono text-right align-top ${t.plan_reach !== null && t.plan_reach < 0 ? 'text-danger' : 'text-ok'}`}
-                      >
-                        {t.plan_reach === null ? '' : formatMoney(t.plan_reach)}
+                      <td className={`mono !pr-3.5 text-right ${planCls(t.plan_reach)}`}>
+                        <span className="block pt-1">
+                          {t.plan_reach === null
+                            ? ''
+                            : `${t.plan_reach > 0 ? '+' : ''}${money(t.plan_reach)}`}
+                        </span>
                       </td>
                     </tr>
                   )),
@@ -333,28 +698,6 @@ export function GrossPage() {
             </tbody>
           </table>
         </div>
-        <aside className="panel h-fit w-[250px] shrink-0 p-4" aria-label="Week statistics">
-          <div className="mb-2 font-serif text-[16px]">Whole fleet, this week</div>
-          {stat('Avg active trks', s.avg_active)}
-          {stat('Total miles', s.total_miles || null)}
-          {stat(
-            'Gross per active trks',
-            s.gross_per_active === null ? null : formatMoney(s.gross_per_active),
-          )}
-          {stat('RPM', s.rpm === null ? null : `$${s.rpm.toFixed(2)}`)}
-          {stat('No loads', s.no_load)}
-          {stat('Home', s.home)}
-          {stat('Shop', s.shop)}
-          {stat('Stuck', s.stuck)}
-          {stat('Load issue', s.load_issue)}
-          {stat('Enroute', s.enroute)}
-          {stat('Vacation', s.vacation)}
-          {stat('Rest', s.rest)}
-          <div className="mt-3 text-[11px] text-muted">
-            Plan reach = week total − {formatMoney(w.plan_reach)}. A new week starts every Monday
-            00:00 Central; the finished week is saved to the archive.
-          </div>
-        </aside>
       </div>
     </>
   );

@@ -70,7 +70,12 @@
   --shadow: 0 8px 28px rgba(10, 60, 50, 0.1);
   --shadow-panel: 0 10px 40px rgba(10, 60, 50, 0.14);
   --shadow-float: 0 24px 60px rgba(10, 60, 50, 0.28);
-  --scroll: rgba(10, 60, 50, 0.25);
+  --scroll: rgba(10, 60, 50, 0.2);
+  --scroll-hover: rgba(10, 60, 50, 0.38);
+  --scroll-active: rgba(10, 60, 50, 0.5);
+  /* Sticky table headers and columns: nearly opaque so rows scrolling under them stay hidden. */
+  --sticky: rgba(241, 248, 246, 0.96);
+  --scrim: rgba(10, 32, 28, 0.32);
   --blur: 24px;
   --radius-lg: 22px;
   --radius: 12px;
@@ -133,7 +138,11 @@
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.1);
   --shadow-panel: 0 10px 40px rgba(0, 0, 0, 0.14);
   --shadow-float: 0 24px 60px rgba(0, 0, 0, 0.28);
-  --scroll: rgba(220, 240, 235, 0.16);
+  --scroll: rgba(220, 240, 235, 0.14);
+  --scroll-hover: rgba(220, 240, 235, 0.28);
+  --scroll-active: rgba(220, 240, 235, 0.38);
+  --sticky: rgba(17, 27, 25, 0.97);
+  --scrim: rgba(0, 0, 0, 0.5);
 }
 
 @theme {
@@ -250,12 +259,190 @@ body {
   filter: blur(150px);
   opacity: 0.1;
 }
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll) transparent;
+/*
+ * Scrollbars in the Glass style: a thin rounded thumb in the ink color, no arrows, no track,
+ * kept away from rounded corners. Chrome, Edge and Safari use ::-webkit-scrollbar; Firefox gets
+ * the standard thin scrollbar in the same color (setting it in Chrome would disable the custom one).
+ */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll) transparent;
+  }
 }
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--scroll);
+  background-clip: padding-box;
+  border: 4px solid transparent;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-hover);
+  border-width: 3px;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scroll-active);
+  border-width: 3px;
+}
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-corner {
+  display: none;
+  background: transparent;
+}
+/* Rows of chips that scroll sideways on phones: no visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 ::placeholder {
   color: var(--faint);
+}
+
+/* Touch: no 300 ms delay, no gray flash; 16 px fields so iOS does not zoom in on focus. */
+button,
+a,
+select,
+summary,
+[role='button'] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
+/* Drawer (phone menu), bottom sheet (truck on phones) and their scrim. */
+@keyframes drawer-in {
+  from {
+    transform: translateX(-104%);
+  }
+}
+@keyframes drawer-out {
+  to {
+    transform: translateX(-104%);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(104%);
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes scrim-out {
+  to {
+    opacity: 0;
+  }
+}
+.drawer[data-state='open'] {
+  animation: drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.drawer[data-state='closed'] {
+  animation: drawer-out 160ms cubic-bezier(0.55, 0, 1, 0.45) forwards;
+}
+.scrim {
+  background: var(--scrim);
+}
+.scrim[data-state='open'],
+.scrim-in {
+  animation: scrim-in 200ms ease-out;
+}
+.scrim[data-state='closed'] {
+  animation: scrim-out 160ms ease-in forwards;
+}
+.sheet-in {
+  animation: sheet-in 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+.toast-in {
+  animation: toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+.pop-in {
+  animation: pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: bottom left;
+}
+/* Boot screen (index.html, then the app while it checks the sign-in): background and logo. */
+.boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.boot-mark {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  width: auto;
+  animation: boot-pulse 1.4s ease-in-out infinite;
+}
+@keyframes boot-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+/* Phone menu: always in the page, slid out and hidden while closed (keeps the exit animation). */
+.drawer-panel {
+  transform: translateX(-104%);
+  visibility: hidden;
+  transition:
+    transform 200ms cubic-bezier(0.55, 0, 1, 0.45),
+    visibility 0s linear 200ms;
+}
+.drawer-panel[data-open='true'] {
+  transform: none;
+  visibility: visible;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.drawer-scrim {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 180ms ease-in,
+    visibility 0s linear 180ms;
+}
+.drawer-scrim[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 220ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Component classes live in a layer so Tailwind utilities (w-*, px-*) can override them. */
@@ -325,11 +512,12 @@ body {
     box-shadow: 0 2px 6px rgba(10, 60, 50, 0.12);
   }
 
-  /* Panels without blur (cards, table surface). */
+  /*
+   * Cards inside the main glass. No backdrop blur of their own: what is behind them is already
+   * the blurred main pane, and a blur on every card made scrolling slow on phones.
+   */
   .panel {
     background: var(--card);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
     border: 1px solid var(--card-border);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
@@ -357,7 +545,7 @@ body {
     position: sticky;
     top: 0;
     z-index: 3;
-    background: var(--surface-2);
+    background: var(--sticky);
     color: var(--muted);
     font-weight: 500;
     font-size: 11px;
@@ -467,7 +655,7 @@ body {
     position: sticky;
     top: 31px;
     z-index: 2;
-    background: var(--surface-2);
+    background: var(--sticky);
     border-bottom: 1px solid var(--line-strong);
   }
 
@@ -575,7 +763,7 @@ body {
     color: var(--faint);
     padding: 10px 12px 8px;
     border-bottom: 1px solid var(--line);
-    background: var(--glass-strong);
+    background: var(--sticky);
     position: sticky;
     top: 0;
     z-index: 1;
@@ -585,10 +773,22 @@ body {
     border-bottom: 1px solid var(--line);
     vertical-align: middle;
   }
+  .data-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  /* A table in a card scrolls sideways inside the card on narrow screens, never the page. */
+  .panel:has(> .data-table) {
+    overflow-x: auto;
+  }
+  @media (max-width: 767px) {
+    .data-table {
+      min-width: max-content;
+    }
+  }
   .dialog-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(10, 14, 22, 0.35);
+    background: var(--scrim);
     z-index: 40;
   }
   .dialog-content {
@@ -599,6 +799,144 @@ body {
     z-index: 41;
     width: min(460px, calc(100vw - 32px));
     padding: 20px;
+  }
+
+  /* Native select with the Glass look: the chevron is an icon next to it (CSP: no data: URLs). */
+  .select-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .select-wrap > select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 28px;
+    cursor: pointer;
+  }
+  .select-wrap > svg {
+    position: absolute;
+    right: 9px;
+    pointer-events: none;
+    color: var(--muted);
+  }
+
+  /* Weekly Gross grid: fixed columns, sticky header row and sticky driver / truck columns. */
+  .gross-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+  }
+  .gross-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--sticky);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+    padding: 9px 6px 8px;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .gross-table td {
+    padding: 6px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  .gross-table .col-driver,
+  .gross-table .col-unit {
+    position: sticky;
+    z-index: 1;
+    background: var(--sticky);
+  }
+  .gross-table th.col-driver,
+  .gross-table th.col-unit {
+    z-index: 3;
+  }
+  .gross-table .col-driver {
+    left: 0;
+    padding-left: 14px;
+  }
+  .gross-table .col-unit {
+    left: var(--driver-w, 156px);
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+  .gross-table tr.gross-group td {
+    padding: 8px 14px 6px;
+    background: var(--sticky);
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .gross-input {
+    display: block;
+    width: 100%;
+    height: 26px;
+    min-width: 0;
+    padding: 0 7px;
+    border-radius: 8px;
+    border: 1px solid var(--chip-border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+  }
+  .gross-input:hover {
+    border-color: var(--line-strong);
+  }
+  .gross-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    background: var(--seg-on);
+  }
+  .gross-input.num {
+    padding: 0 5px;
+    font-family: var(--font-mono);
+    font-feature-settings: 'tnum' 1;
+    text-align: right;
+  }
+  /* Day status: the real <select> sits invisibly over a compact label (native picker on phones). */
+  .day-status {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 26px;
+    min-width: 46px;
+    padding: 0 5px;
+    border-radius: 8px;
+    border: 1px solid var(--chip-border);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .day-status[data-set='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: transparent;
+  }
+  .day-status:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .day-status > select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
   }
 }
 

@@ -5,8 +5,9 @@
  * Off duty, attention first) and a floating truck panel with the status picker (press a letter),
  * the working fields and notes. Saving goes through the same optimistic write path as the grid.
  */
-import { ArrowUpRight, Loader2, Plus, X } from 'lucide-react';
+import { ArrowUpRight, Check, Loader2, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   bucketOf,
@@ -29,6 +30,7 @@ import {
 } from '@jm/shared';
 import { cellKey, useLive } from '../lib/live';
 import { useMe } from '../lib/auth';
+import { PHONE, useMedia, useSizeClass } from '../lib/media';
 import { useTheme } from '../lib/theme';
 import { initialsOf, titleCase, TopBar } from './Shell';
 import { StatusPill } from './StatusPill';
@@ -85,6 +87,21 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   const listRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const palette = GROUP_PALETTE[resolved];
+  const phone = useMedia(PHONE);
+  // The 7-column list needs about 860 px; narrower lists show each truck as a two-line card.
+  // From 1000 px there is room for the Notes column.
+  const size = useSizeClass(
+    listRef,
+    (w) => (w < 860 ? 'compact' : w < 1000 ? 'grid' : 'wide'),
+    () => {
+      // First guess from the window (sidebar from 1024 px), so the first frame is right.
+      const vw = typeof window === 'undefined' ? 1440 : window.innerWidth;
+      const w = vw >= 1024 ? vw - 236 - 42 - 52 : vw - (vw >= 640 ? 76 : 44);
+      return w < 860 ? 'compact' : w < 1000 ? 'grid' : 'wide';
+    },
+  );
+  const compact = size === 'compact';
+  const wideList = size === 'wide';
 
   const set = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams(params);
@@ -175,10 +192,10 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
       ? 'Upcoming'
       : `${greeting()}, ${firstName}`;
   const subtitle = g
-    ? `Dispatch team, ${base.length} trucks`
+    ? `Dispatch team · ${base.length} trucks`
     : view === 'UPCOMING'
       ? `${base.length} drivers starting soon`
-      : `${todayLong()}. ${cnt.att} ${cnt.att === 1 ? 'truck needs' : 'trucks need'} your attention.`;
+      : `${todayLong()} · ${cnt.att ? `${cnt.att} ${cnt.att === 1 ? 'truck needs' : 'trucks need'} your attention` : 'nothing needs your attention'}`;
 
   // Hero
   const total = base.length || 1;
@@ -211,9 +228,9 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
         key={k}
         onClick={() => toList(on ? 'all' : k)}
         aria-pressed={on}
-        className={`flex flex-col gap-3.5 rounded-[20px] border p-4 text-left transition-transform hover:-translate-y-1 ${
+        className={`focus-ring flex min-w-0 flex-col gap-3 rounded-[20px] border p-3.5 text-left transition-transform duration-200 hover:-translate-y-1 active:translate-y-0 sm:gap-3.5 sm:p-4 ${
           on ? 'border-line-strong bg-row-sel' : 'border-[var(--card-border)] bg-card'
-        } shadow-[var(--shadow)] backdrop-blur-[20px]`}
+        } shadow-[var(--shadow)]`}
         data-stat={k}
       >
         <span className="flex w-full items-center justify-between">
@@ -226,12 +243,12 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
             </span>
           )}
         </span>
-        <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+        <span className="text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[30px]">
           {n}
         </span>
-        <span className="flex flex-col gap-0.5">
+        <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-[13px] font-semibold">{label}</span>
-          <span className="text-[11.5px] opacity-75">{sub}</span>
+          <span className="text-[11.5px] text-muted">{sub}</span>
         </span>
       </button>
     );
@@ -271,12 +288,16 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
         data-testid="glass-board"
       >
-        <div className="flex flex-col gap-4 px-6 pb-6 pt-2">
+        <div className="flex flex-col gap-3 px-3 pb-4 pt-2 sm:gap-4 sm:px-6 sm:pb-6">
           {f && (
             <div className="flex items-center gap-2 text-[12px]">
-              <span className="chip !h-7">
+              <span className="chip !h-8 !pr-1.5">
                 Filter: {COUNTER_LABELS[f]}
-                <button aria-label="Clear filter" onClick={() => set({ f: null })}>
+                <button
+                  aria-label="Clear filter"
+                  onClick={() => set({ f: null })}
+                  className="focus-ring grid size-6 place-items-center rounded-full hover:bg-row-hover"
+                >
                   <X size={12} />
                 </button>
               </span>
@@ -284,9 +305,9 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
           )}
           {view !== 'UPCOMING' && (
             <>
-              <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-[minmax(0,1.9fr)_minmax(250px,1fr)]">
+              <div className="grid grid-cols-1 gap-3 sm:gap-3.5 xl:grid-cols-[minmax(0,1.9fr)_minmax(250px,1fr)]">
                 <section
-                  className="relative flex flex-wrap gap-5 overflow-hidden rounded-[22px] px-6 py-[22px] text-white"
+                  className="relative flex flex-wrap justify-center gap-5 overflow-hidden rounded-[22px] px-5 py-5 text-white sm:justify-start sm:px-6 sm:py-[22px]"
                   style={{
                     background: 'var(--hero)',
                     boxShadow: 'var(--hero-shadow)',
@@ -303,7 +324,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                       <span className="size-1.5 rounded-full bg-white" />
                       {g ? titleCase(g.label) : 'All teams'}, {base.length} trucks
                     </span>
-                    <h2 className="m-0 text-[30px] font-semibold leading-[1.1] tracking-[-0.025em]">
+                    <h2 className="m-0 text-[26px] font-semibold leading-[1.1] sm:text-[30px] tracking-[-0.025em]">
                       {cnt.att
                         ? `${cnt.att} ${cnt.att === 1 ? 'truck needs' : 'trucks need'}`
                         : 'Every truck is'}{' '}
@@ -316,7 +337,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                         ? `${breakdown.charAt(0).toUpperCase()}${breakdown.slice(1)}. Open a truck to call the driver or change its status.`
                         : 'Nothing is blocked right now.'}
                     </span>
-                    <div className="flex gap-[22px] pt-1">
+                    <div className="flex gap-4 pt-1 sm:gap-[22px]">
                       {(
                         [
                           [cnt.roll, 'On the road'],
@@ -326,7 +347,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                       ).map(([n, l]) => (
                         <span
                           key={l}
-                          className="flex flex-col gap-0.5 border-r border-white/25 pr-[22px]"
+                          className="flex flex-col gap-0.5 border-r border-white/25 pr-4 sm:pr-[22px]"
                         >
                           <span className="text-[22px] font-semibold tracking-[-0.02em] tabular-nums">
                             {n}
@@ -518,66 +539,112 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
           )}
 
           <section ref={listRef} className={`${card} flex flex-col`} data-testid="truck-list">
-            <div className="flex flex-wrap items-center gap-3 px-[18px] pb-3 pt-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-3.5 pb-3 pt-4 sm:px-[18px]">
               <span className="flex flex-col gap-0.5">
                 <span className="text-[15px] font-semibold">Trucks</span>
                 <span className="text-[11.5px] text-muted">
                   {shown.length} of {base.length} shown, attention first
                 </span>
               </span>
-              <div className="seg ml-auto" role="tablist" aria-label="Filter trucks">
+              <div
+                className="seg no-scrollbar ml-auto max-w-full overflow-x-auto max-sm:ml-0 max-sm:w-full"
+                role="tablist"
+                aria-label="Filter trucks"
+              >
                 {TABS.map(([k, l]) => (
                   <button
                     key={k}
                     role="tab"
                     aria-selected={tab === k}
                     onClick={() => set({ tab: k === 'all' ? null : k })}
+                    className="max-sm:!h-9 max-sm:flex-1 max-sm:!px-1.5"
                   >
                     {l}
                   </button>
                 ))}
               </div>
-              <button
-                className="btn btn-sm"
-                onClick={onSheetView}
-                title="Spreadsheet view for fast editing"
+              {!phone && (
+                <button
+                  className="btn btn-sm"
+                  onClick={onSheetView}
+                  title="Spreadsheet view for fast editing"
+                >
+                  Sheet view
+                </button>
+              )}
+            </div>
+            {!compact && (
+              <div
+                className="grid items-center gap-3.5 px-[18px] pb-2 text-[11px] font-medium text-faint"
+                style={{ gridTemplateColumns: cols(showDisp, wideList) }}
+                aria-hidden
               >
-                Sheet view
-              </button>
-            </div>
-            <div
-              className="grid items-center gap-3.5 px-[18px] pb-2 text-[11px] font-medium text-faint"
-              style={{ gridTemplateColumns: cols(showDisp) }}
-            >
-              <span>Unit</span>
-              <span>Driver</span>
-              {showDisp && <span>Dispatch</span>}
-              <span>Status</span>
-              <span>Route</span>
-              <span>ETA</span>
-              <span className="max-[1180px]:hidden">Notes</span>
-            </div>
+                <span>Unit</span>
+                <span>Driver</span>
+                {showDisp && <span>Dispatch</span>}
+                <span>Status</span>
+                <span>Route</span>
+                <span>ETA</span>
+                {wideList && <span>Notes</span>}
+              </div>
+            )}
             <div className="flex flex-col gap-1 px-2 pb-2.5">
               {shown.map((t) => {
                 const isSel = sel === t.truck_id;
                 const att = bucketOf(t.status) === 'att';
                 const flash = live.flashes.get(cellKey(t.truck_id, 'status'));
+                const disp = isUp(t)
+                  ? 'Not assigned'
+                  : titleCase(groups.find((x) => x.dispatcher_id === t.dispatcher_id)?.label ?? '');
+                const route = `${t.origin}${t.destination ? `  →  ${t.destination}` : ''}`;
+                const rowCls = `focus-ring cursor-pointer rounded-[14px] transition-colors hover:bg-row-hover ${
+                  isSel
+                    ? 'bg-row-sel shadow-[inset_0_0_0_1.5px_var(--accent)]'
+                    : att
+                      ? 'bg-row-att'
+                      : 'bg-row'
+                } ${flash ? (flash.kind === 'conflict' ? 'flash-conflict' : 'flash-remote') : ''}`;
+                const rowProps = {
+                  role: 'button',
+                  tabIndex: 0,
+                  'data-truck': t.truck_id,
+                  'aria-label': `${titleCase(t.driver)}, unit ${t.unit}, ${STATUS_COLORS[t.status]?.label ?? t.status}`,
+                  onClick: () => setSel(t.truck_id),
+                  onKeyDown: (e: { key: string }) => e.key === 'Enter' && setSel(t.truck_id),
+                };
+                if (compact)
+                  return (
+                    <div
+                      key={t.truck_id}
+                      {...rowProps}
+                      className={`${rowCls} flex min-h-[60px] flex-col justify-center gap-1 px-3 py-2.5 [contain-intrinsic-size:auto_78px] [content-visibility:auto]`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate font-semibold" title={t.driver}>
+                          {titleCase(t.driver)}
+                        </span>
+                        <StatusPill code={t.status} label />
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted">
+                        <span className="whitespace-nowrap">
+                          Unit <span className="mono font-medium text-text">{t.unit}</span>
+                        </span>
+                        {showDisp && <span className="truncate">· {disp}</span>}
+                        {t.eta_raw && (
+                          <span className="mono ml-auto flex-none text-[11.5px] text-text-2">
+                            {t.eta_raw}
+                          </span>
+                        )}
+                      </span>
+                      {route && <span className="truncate text-[12.5px]">{route}</span>}
+                    </div>
+                  );
                 return (
                   <div
                     key={t.truck_id}
-                    role="button"
-                    tabIndex={0}
-                    data-truck={t.truck_id}
-                    onClick={() => setSel(t.truck_id)}
-                    onKeyDown={(e) => e.key === 'Enter' && setSel(t.truck_id)}
-                    className={`focus-ring grid min-h-[52px] cursor-pointer items-center gap-3.5 rounded-[14px] px-2.5 py-1.5 transition-colors hover:bg-row-hover ${
-                      isSel
-                        ? 'bg-row-sel shadow-[inset_0_0_0_1.5px_var(--accent)]'
-                        : att
-                          ? 'bg-row-att'
-                          : 'bg-row'
-                    } ${flash ? (flash.kind === 'conflict' ? 'flash-conflict' : 'flash-remote') : ''}`}
-                    style={{ gridTemplateColumns: cols(showDisp) }}
+                    {...rowProps}
+                    className={`${rowCls} grid min-h-[52px] items-center gap-3.5 px-2.5 py-1.5 [contain-intrinsic-size:auto_52px] [content-visibility:auto]`}
+                    style={{ gridTemplateColumns: cols(showDisp, wideList) }}
                   >
                     <span className="whitespace-nowrap text-[12px] text-muted">
                       Unit: <span className="mono font-medium text-text">{t.unit}</span>
@@ -585,39 +652,26 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                     <span className="truncate font-semibold" title={t.driver}>
                       {titleCase(t.driver)}
                     </span>
-                    {showDisp && (
-                      <span className="truncate text-[12.5px] text-muted">
-                        {isUp(t)
-                          ? 'Not assigned'
-                          : titleCase(
-                              groups.find((x) => x.dispatcher_id === t.dispatcher_id)?.label ?? '',
-                            )}
-                      </span>
-                    )}
+                    {showDisp && <span className="truncate text-[12.5px] text-muted">{disp}</span>}
                     <span className="min-w-0">
                       <StatusPill code={t.status} label wide />
                     </span>
-                    <span
-                      className="truncate text-[12.5px]"
-                      title={`${t.origin} → ${t.destination}`}
-                    >
-                      {t.origin}
-                      {t.destination ? `  →  ${t.destination}` : ''}
+                    <span className="truncate text-[12.5px]" title={route}>
+                      {route}
                     </span>
                     <span className="mono truncate text-[11.5px] text-text-2">
                       {t.eta_raw || '—'}
                     </span>
-                    <span
-                      className="truncate text-[12px] text-muted max-[1180px]:hidden"
-                      title={t.notes}
-                    >
-                      {t.notes}
-                    </span>
+                    {wideList && (
+                      <span className="truncate text-[12px] text-muted" title={t.notes}>
+                        {t.notes}
+                      </span>
+                    )}
                   </div>
                 );
               })}
               {shown.length === 0 && (
-                <div className="px-3 py-8 text-muted">
+                <div className="px-3 py-8 text-center text-muted">
                   No trucks match. Clear the search or the filter.
                 </div>
               )}
@@ -629,6 +683,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
       {selT && (
         <TruckPanel
           t={selT}
+          sheet={phone}
           group={
             isUp(selT)
               ? 'not assigned'
@@ -643,7 +698,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   );
 }
 
-const cols = (showDisp: boolean) =>
+const cols = (showDisp: boolean, notes: boolean) =>
   [
     '96px',
     'minmax(130px, 1.2fr)',
@@ -651,7 +706,7 @@ const cols = (showDisp: boolean) =>
     '136px',
     'minmax(150px, 1.5fr)',
     'minmax(90px, 0.7fr)',
-    'minmax(130px, 1.2fr)',
+    ...(notes ? ['minmax(130px, 1.2fr)'] : []),
   ].join(' ');
 
 function FieldState({ truck, field }: { truck: string; field: string }) {
@@ -662,8 +717,8 @@ function FieldState({ truck, field }: { truck: string; field: string }) {
     return <Loader2 size={11} className="spin text-muted" aria-label="saving" />;
   if (c.state === 'saved')
     return (
-      <span className="fade-tick text-[11px] text-ok" aria-label="saved">
-        ✓
+      <span className="fade-tick inline-flex text-ok" aria-label="saved">
+        <Check size={12} strokeWidth={2.6} />
       </span>
     );
   if (c.state === 'failed')
@@ -726,12 +781,15 @@ function InlineEdit({
 
 function TruckPanel({
   t,
+  sheet,
   group,
   canEdit,
   allowUpcoming,
   onClose,
 }: {
   t: TruckRow;
+  /** Phones: a bottom sheet over a scrim instead of the floating side panel. */
+  sheet: boolean;
   group: string;
   canEdit: (f: WorkingField) => boolean;
   allowUpcoming: boolean;
@@ -741,13 +799,22 @@ function TruckPanel({
   const [draft, setDraft] = useState<string | null>(null);
   useEffect(() => setDraft(null), [t.truck_id]);
   const statusOk = canEdit('status');
-  const tile = 'flex flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5';
-  return (
+  const tile = 'flex min-w-0 flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5';
+  const panel = (
     <aside
-      className="glass-float absolute bottom-6 right-6 top-6 z-30 flex w-[360px] flex-col gap-4 overflow-auto p-[18px]"
+      className={
+        sheet
+          ? 'glass-float sheet-in fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col gap-4 overflow-y-auto overscroll-contain !rounded-b-none px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2'
+          : 'glass-float absolute bottom-6 right-6 top-6 z-30 flex w-[360px] flex-col gap-4 overflow-auto p-[18px]'
+      }
       aria-label={`Truck ${t.unit}`}
+      role={sheet ? 'dialog' : undefined}
+      aria-modal={sheet || undefined}
       data-testid="truck-panel"
     >
+      {sheet && (
+        <span className="mx-auto mb-[-6px] h-1 w-10 flex-none rounded-full bg-[var(--line-strong)]" />
+      )}
       <div className="flex items-start gap-3">
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="text-[12px] text-muted">
@@ -762,7 +829,8 @@ function TruckPanel({
           onClick={onClose}
           title="Close (Esc)"
           aria-label="Close"
-          className="grid size-8 flex-none place-items-center rounded-full bg-[var(--seg)] hover:bg-row-hover"
+          autoFocus={sheet}
+          className="focus-ring grid size-9 flex-none place-items-center rounded-full bg-[var(--seg)] hover:bg-row-hover max-sm:size-10"
         >
           <X size={14} />
         </button>
@@ -770,7 +838,16 @@ function TruckPanel({
       <div className="grid grid-cols-2 gap-2">
         <span className={tile}>
           <span className="text-[11px] text-muted">Phone</span>
-          <span className="mono text-[12.5px]">{t.phone ? formatPhone(t.phone) : '—'}</span>
+          {t.phone ? (
+            <a
+              href={`tel:${t.phone.replace(/[^0-9+]/g, '')}`}
+              className="mono text-[12.5px] text-accent underline-offset-2 hover:underline"
+            >
+              {formatPhone(t.phone)}
+            </a>
+          ) : (
+            <span className="mono text-[12.5px]">—</span>
+          )}
         </span>
         <span className={tile}>
           <span className="text-[11px] text-muted">Load</span>
@@ -826,7 +903,7 @@ function TruckPanel({
           <span className="flex items-center gap-1.5">
             Status <FieldState truck={t.truck_id} field="status" />
           </span>
-          <span>{statusOk ? 'Press a letter' : 'Read-only'}</span>
+          <span>{!statusOk ? 'Read-only' : sheet ? 'Tap to change' : 'Press a letter'}</span>
         </span>
         <div className="grid grid-cols-2 gap-1.5" role="listbox" aria-label="Status">
           {STATUSES.filter((s) => allowUpcoming || s.code !== UPCOMING).map((s) => {
@@ -838,9 +915,9 @@ function TruckPanel({
                 aria-selected={cur}
                 disabled={!statusOk}
                 onClick={() => void live.editCell(t.truck_id, 'status', s.code)}
-                className={`flex items-center gap-1.5 rounded-[17px] border p-[3px] text-left enabled:hover:bg-row-hover disabled:cursor-not-allowed ${
-                  cur ? 'border-accent bg-row-sel' : 'border-transparent'
-                }`}
+                className={`focus-ring flex min-w-0 items-center gap-1.5 rounded-[17px] border text-left enabled:hover:bg-row-hover disabled:cursor-not-allowed ${
+                  sheet ? 'min-h-11 px-1.5' : 'p-[3px]'
+                } ${cur ? 'border-accent bg-row-sel' : 'border-transparent'}`}
               >
                 <span className="mono grid size-5 flex-none place-items-center rounded-full bg-[var(--seg)] text-[10px] text-text-2">
                   {s.hotkey.toUpperCase()}
@@ -869,5 +946,15 @@ function TruckPanel({
         />
       </div>
     </aside>
+  );
+  if (!sheet) return panel;
+  // The main pane has a backdrop filter (a containing block for fixed elements): render the
+  // sheet at the document root so it covers the whole screen.
+  return createPortal(
+    <>
+      <div className="scrim scrim-in fixed inset-0 z-40" onClick={onClose} aria-hidden />
+      {panel}
+    </>,
+    document.body,
   );
 }

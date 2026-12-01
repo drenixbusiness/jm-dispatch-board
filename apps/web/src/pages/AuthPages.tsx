@@ -4,11 +4,8 @@
  * password, "Keep me signed in", "Forgot password?", a 44 px accent button and the footer line.
  * Styles: `.login-*` in styles.css (fixed light values, not theme tokens).
  */
-import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, Clock, Eye, EyeOff, KeyRound } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { useForm, type UseFormRegisterReturn } from 'react-hook-form';
-import { z } from 'zod';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { PASSWORD_MIN_LENGTH, type MeResponse } from '@jm/shared';
 import { JmMark } from '../components/JmMark';
 import { api, errorText } from '../lib/api';
@@ -90,35 +87,47 @@ function Field({
         {extra}
       </span>
       {children}
-      {error && <span className="login-field-error">{error}</span>}
+      {error && (
+        <span id={`${id}-error`} className="login-field-error">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
 
 function PasswordInput({
   id,
-  reg,
+  value,
+  onChange,
   autoComplete,
   placeholder = 'Password',
   autoFocus,
+  invalid,
 }: {
   id: string;
-  reg: UseFormRegisterReturn;
+  value: string;
+  onChange: (v: string) => void;
   autoComplete: string;
   placeholder?: string;
   autoFocus?: boolean;
+  invalid?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
     <span className="login-pw">
       <input
         id={id}
+        name={id}
         className="login-input login-input-pw"
         type={show ? 'text' : 'password'}
         autoComplete={autoComplete}
         placeholder={placeholder}
         autoFocus={autoFocus}
-        {...reg}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
       />
       <button
         type="button"
@@ -133,44 +142,48 @@ function PasswordInput({
   );
 }
 
-const loginForm = z.object({
-  username: z.string().trim().min(1, 'Enter your username and password.'),
-  password: z.string().min(1, 'Enter your username and password.'),
-  remember: z.boolean(),
-});
-
 export function LoginPage({ notice }: { notice?: string }) {
   const { login } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(notice ?? null);
-  const { register, handleSubmit, formState } = useForm<z.infer<typeof loginForm>>({
-    resolver: zodResolver(loginForm),
-    defaultValues: { remember: true },
-  });
-  const submit = handleSubmit(
-    async (v) => {
-      setError(null);
-      setInfo(null);
-      try {
-        await login(v.username, v.password, v.remember);
-      } catch (e) {
-        setError(errorText(e));
-      }
-    },
-    (errs) => setError(errs.username?.message ?? errs.password?.message ?? null),
-  );
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!username.trim() || !password) {
+      setError('Enter your username and password.');
+      return;
+    }
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      await login(username.trim(), password, remember);
+    } catch (x) {
+      setError(errorText(x));
+      setBusy(false);
+    }
+  };
   return (
     <AuthCard title="Sign in" lead="Use the username your team lead set up for you.">
-      <form onSubmit={submit} noValidate className="login-form">
+      <form onSubmit={(e) => void submit(e)} noValidate className="login-form">
         <div className="login-fields-col">
           <Field id="login-username" label="Username">
             <input
               id="login-username"
+              name="username"
               className="login-input"
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="your.username"
               autoFocus
-              {...register('username')}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
           </Field>
           <Field
@@ -194,12 +207,17 @@ export function LoginPage({ notice }: { notice?: string }) {
           >
             <PasswordInput
               id="login-password"
-              reg={register('password')}
+              value={password}
+              onChange={setPassword}
               autoComplete="current-password"
             />
           </Field>
           <label className="login-check">
-            <input type="checkbox" {...register('remember')} />
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
             <span>Keep me signed in on this computer</span>
           </label>
         </div>
@@ -209,50 +227,68 @@ export function LoginPage({ notice }: { notice?: string }) {
             {info}
           </div>
         )}
-        <button className="login-submit" disabled={formState.isSubmitting} type="submit">
-          {formState.isSubmitting && <span className="login-spinner" aria-hidden />}
-          {formState.isSubmitting ? 'Signing in…' : 'Sign in'}
+        <button className="login-submit" disabled={busy} type="submit">
+          {busy && <span className="login-spinner" aria-hidden />}
+          {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
     </AuthCard>
   );
 }
 
-const changeForm = z
-  .object({
-    current_password: z.string().min(1, 'Enter your current password.'),
-    new_password: z
-      .string()
-      .min(PASSWORD_MIN_LENGTH, `At least ${PASSWORD_MIN_LENGTH} characters.`),
-    repeat: z.string(),
-  })
-  .refine((v) => v.new_password === v.repeat, {
-    message: 'Passwords do not match.',
-    path: ['repeat'],
-  })
-  .refine((v) => v.new_password !== v.current_password, {
-    message: 'Choose a different password.',
-    path: ['new_password'],
-  });
+type ChangeErrors = Partial<Record<'current' | 'next' | 'repeat', string>>;
+
+/** Same rules as before: current given, new at least N characters and different, repeat equal. */
+function checkChange(current: string, next: string, repeat: string): ChangeErrors {
+  const e: ChangeErrors = {};
+  if (!current) e.current = 'Enter your current password.';
+  if (next.length < PASSWORD_MIN_LENGTH) e.next = `At least ${PASSWORD_MIN_LENGTH} characters.`;
+  else if (next === current) e.next = 'Choose a different password.';
+  if (next !== repeat) e.repeat = 'Passwords do not match.';
+  return e;
+}
 
 export function ChangePasswordPage() {
   const { setMe, logout } = useAuth();
   const [error, setError] = useState<string | null>(null);
-  const { register, handleSubmit, formState } = useForm<z.infer<typeof changeForm>>({
-    resolver: zodResolver(changeForm),
-  });
-  const submit = handleSubmit(async (v) => {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [errors, setErrors] = useState<ChangeErrors>({});
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // After the first try, the field messages follow what is typed.
+  const update = (fn: (v: string) => void) => (v: string) => {
+    fn(v);
+    if (tried)
+      setErrors(
+        checkChange(
+          fn === setCurrent ? v : current,
+          fn === setNext ? v : next,
+          fn === setRepeat ? v : repeat,
+        ),
+      );
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setTried(true);
+    const errs = checkChange(current, next, repeat);
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) return;
     setError(null);
+    setBusy(true);
     try {
       const me = await api<MeResponse>('POST', '/auth/change-password', {
-        current_password: v.current_password,
-        new_password: v.new_password,
+        current_password: current,
+        new_password: next,
       });
       setMe(me);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (x) {
+      setError(errorText(x));
+      setBusy(false);
     }
-  });
+  };
   return (
     <AuthCard
       title="New password"
@@ -262,44 +298,43 @@ export function ChangePasswordPage() {
         </span>
       }
     >
-      <form onSubmit={submit} noValidate className="login-form">
+      <form onSubmit={(e) => void submit(e)} noValidate className="login-form">
         <div className="login-fields-col">
-          <Field
-            id="cp-current"
-            label="Current (temporary) password"
-            error={formState.errors.current_password?.message}
-          >
+          <Field id="cp-current" label="Current (temporary) password" error={errors.current}>
             <PasswordInput
               id="cp-current"
-              reg={register('current_password')}
+              value={current}
+              onChange={update(setCurrent)}
+              invalid={!!errors.current}
               autoComplete="current-password"
               placeholder="Temporary password"
               autoFocus
             />
           </Field>
-          <Field id="cp-new" label="New password" error={formState.errors.new_password?.message}>
+          <Field id="cp-new" label="New password" error={errors.next}>
             <PasswordInput
               id="cp-new"
-              reg={register('new_password')}
+              value={next}
+              onChange={update(setNext)}
+              invalid={!!errors.next}
               autoComplete="new-password"
               placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
             />
           </Field>
-          <Field
-            id="cp-repeat"
-            label="Repeat new password"
-            error={formState.errors.repeat?.message}
-          >
+          <Field id="cp-repeat" label="Repeat new password" error={errors.repeat}>
             <PasswordInput
               id="cp-repeat"
-              reg={register('repeat')}
+              value={repeat}
+              onChange={update(setRepeat)}
+              invalid={!!errors.repeat}
               autoComplete="new-password"
               placeholder="Repeat"
             />
           </Field>
         </div>
         <FormError text={error} />
-        <button className="login-submit" disabled={formState.isSubmitting} type="submit">
+        <button className="login-submit" disabled={busy} type="submit">
+          {busy && <span className="login-spinner" aria-hidden />}
           Save password
         </button>
         <button type="button" className="login-secondary" onClick={() => void logout()}>

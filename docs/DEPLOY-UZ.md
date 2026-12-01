@@ -2,14 +2,14 @@
 
 ## 1. Hozirgi holat (14.11.2026)
 
-| Qism | Holat |
-| --- | --- |
-| Kod (board, Gross, CEO/Admin sahifalari, dizayn, loglar) | Tayyor, testlar o'tadi, `main` branch'da commit qilingan |
-| Board jadvali (`1PxFsv...`) | Today, Yesterday, Gross, validation ko'chirilgan; #REF! yo'q. Board'ning texnik varaqlari (Trucks, Drivers, Dispatchers, Settings, Events...) **hali yo'q** |
-| Users jadvali (`1z-BuE...`) | Users varag'i bor: `admin` va `ceo` (vaqtinchalik parol, birinchi kirishda almashtiriladi) |
-| Logs jadvali (`1g9FVt...`) | `Logs_2026-11` varag'i bor; server ishga tushgach yozila boshlaydi |
-| Gross arxiv jadvali | Tegilmagan (siz aytganingizdek) |
-| Server | **Hali yo'q.** Board faqat sizning kompyuteringizda test ma'lumotlari bilan ishlaydi |
+| Qism                                                     | Holat                                                                                                                                                       |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kod (board, Gross, CEO/Admin sahifalari, dizayn, loglar) | Tayyor, testlar o'tadi, `main` branch'da commit qilingan                                                                                                    |
+| Board jadvali (`1PxFsv...`)                              | Today, Yesterday, Gross, validation ko'chirilgan; #REF! yo'q. Board'ning texnik varaqlari (Trucks, Drivers, Dispatchers, Settings, Events...) **hali yo'q** |
+| Users jadvali (`1z-BuE...`)                              | Users varag'i bor: `admin` va `ceo` (vaqtinchalik parol, birinchi kirishda almashtiriladi)                                                                  |
+| Logs jadvali (`1g9FVt...`)                               | `Logs_2026-11` varag'i bor; server ishga tushgach yozila boshlaydi                                                                                          |
+| Gross arxiv jadvali                                      | Tegilmagan (siz aytganingizdek)                                                                                                                             |
+| Server                                                   | **Hali yo'q.** Board faqat sizning kompyuteringizda test ma'lumotlari bilan ishlaydi                                                                        |
 
 Ishga tushirishdan oldin qolgan yagona qaror: board ulanganda **Today varag'ini o'z tuzilishida qayta yozadi**
 (ma'lumot saqlanadi, eski ko'rinish va formulalar o'rniga board'niki keladi). Shuning uchun avval
@@ -140,11 +140,25 @@ Kodni o'zgartirgandan keyin faqat `deploy/release.sh user@SERVER_IP`. Orqaga qay
 
 ### Kundalik tekshiruv
 
-| Nima | Buyruq (serverda) |
-| --- | --- |
-| Ishlayaptimi | `curl -s http://127.0.0.1:3000/health` |
-| Xizmat holati | `systemctl status jm-board` |
-| Oxirgi xatolar | `journalctl -u jm-board -n 100` |
-| Backuplar | `/var/lib/jm-board/backups/` |
+| Nima           | Buyruq (serverda)                      |
+| -------------- | -------------------------------------- |
+| Ishlayaptimi   | `curl -s http://127.0.0.1:3000/health` |
+| Xizmat holati  | `systemctl status jm-board`            |
+| Oxirgi xatolar | `journalctl -u jm-board -n 100`        |
+| Backuplar      | `/var/lib/jm-board/backups/`           |
 
 Batafsil: `docs/RUNBOOK.md`.
+
+## Tezlik uchun: HTTP/3 (UDP 443)
+
+Caddy board'ni HTTP/3 orqali ham beradi: telefonda ulanish tezroq o'rnatiladi. Buning uchun:
+
+1. Serverda firewall'da UDP 443 ochiq bo'lishi kerak (yangi `install.sh` buni o'zi qiladi, eski o'rnatishda bir marta qo'lda):
+
+```bash
+sudo ufw allow 443/udp
+```
+
+2. Provayderdan port ochishni so'raganda 80/TCP va 443/TCP bilan birga **443/UDP** ni ham 10.2.70.62 ga yo'naltirishni so'rang.
+
+UDP ochilmasa ham board ishlayveradi (HTTP/2 bilan), faqat birinchi ulanish biroz sekinroq bo'ladi.

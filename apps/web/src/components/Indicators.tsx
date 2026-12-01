@@ -1,51 +1,62 @@
-import { CloudOff, Loader2, Lock, RefreshCw, WifiOff } from 'lucide-react';
-import { formatTimeCT } from '@jm/shared';
+import { CloudOff, Lock, RefreshCw, WifiOff } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useLive } from '../lib/live';
 
-/** "Synced 3:45 PM CT", "Syncing (n)", "Delayed", "Sheets offline. Changes are saved and will sync." */
-export function SyncIndicator() {
-  const { sync, connected, mode } = useLive();
-  if (!sync) return null;
-  let tone = '';
-  let icon = <RefreshCw size={14} />;
-  let text =
-    sync.last_write_at || sync.last_read_at
-      ? `Synced ${formatTimeCT((sync.last_write_at ?? sync.last_read_at) as string)}`
-      : 'Synced';
-  if (sync.state === 'syncing') {
-    tone = 'text-accent';
-    icon = <Loader2 size={13} className="spin" />;
-    text = `Syncing (${sync.pending})`;
-  } else if (sync.state === 'delayed') {
-    tone = 'text-warn';
-    icon = <RefreshCw size={13} />;
-    text = `Delayed (${sync.pending})`;
-  } else if (sync.state === 'offline' || mode === 'DEGRADED') {
-    tone = 'text-danger';
-    icon = <CloudOff size={13} />;
-    text = 'Sheets offline. Changes are saved and will sync.';
-  }
+function Bar({
+  tone,
+  icon,
+  children,
+  testId,
+}: {
+  tone: 'warn' | 'danger';
+  icon: ReactNode;
+  children: ReactNode;
+  testId?: string;
+}) {
   return (
-    <span className={`chip ${tone}`} role="status" aria-live="polite" data-testid="sync-indicator">
-      {icon}
-      {text}
-      {!connected && <span className="text-muted">· reconnecting…</span>}
-    </span>
+    <div
+      className={`flex flex-none items-center gap-2 border-b border-line px-4 py-2 text-[12.5px] font-medium sm:px-6 ${
+        tone === 'warn' ? 'bg-warn-soft text-warn' : 'bg-danger-soft text-danger'
+      }`}
+      role="alert"
+      data-testid={testId}
+    >
+      <span className="flex-none">{icon}</span>
+      <span className="min-w-0">{children}</span>
+    </div>
   );
+}
+
+/**
+ * Sync with Google Sheets is silent while it works. Only a delay or an outage is shown, as a
+ * bar on top of the page: the changes are kept and sync on their own.
+ */
+export function SyncBanner() {
+  const { sync, mode } = useLive();
+  if (mode === 'SHEET') return null; // the SHEET mode bar says enough
+  if (sync?.state === 'offline' || mode === 'DEGRADED')
+    return (
+      <Bar tone="danger" icon={<CloudOff size={14} />} testId="sync-banner">
+        Google Sheets is not answering. Your changes are saved and will sync when it is back.
+      </Bar>
+    );
+  if (sync?.state === 'delayed')
+    return (
+      <Bar tone="warn" icon={<RefreshCw size={14} />} testId="sync-banner">
+        Sync with Google Sheets is slow: {sync.pending}{' '}
+        {sync.pending === 1 ? 'change is' : 'changes are'} waiting. Nothing is lost.
+      </Bar>
+    );
+  return null;
 }
 
 export function SheetModeBanner() {
   const { mode } = useLive();
   if (mode !== 'SHEET') return null;
   return (
-    <div
-      className="flex items-center gap-2 px-4 py-2 bg-warn-soft text-warn border-b border-line font-medium"
-      role="alert"
-      data-testid="sheet-banner"
-    >
-      <Lock size={14} />
+    <Bar tone="warn" icon={<Lock size={14} />} testId="sheet-banner">
       Board is read-only: the team is working in the Google Sheet. (MODE-001)
-    </div>
+    </Bar>
   );
 }
 
@@ -53,12 +64,8 @@ export function OfflineBar() {
   const { online } = useLive();
   if (online) return null;
   return (
-    <div
-      className="flex items-center gap-2 px-4 py-2 bg-danger-soft text-danger border-b border-line font-medium"
-      role="alert"
-    >
-      <WifiOff size={14} />
+    <Bar tone="danger" icon={<WifiOff size={14} />}>
       You're offline. Editing is paused. (WARN-002)
-    </div>
+    </Bar>
   );
 }

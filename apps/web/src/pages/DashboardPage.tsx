@@ -14,7 +14,7 @@ import {
   type DriverGross,
   type PlanSummary,
 } from '@jm/shared';
-import { TopBar } from '../components/Shell';
+import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
 
@@ -31,23 +31,33 @@ function Tile({
 }) {
   const body = (
     <>
-      <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
-      <div className="mono mt-1 text-[24px] font-semibold leading-tight">{value}</div>
-      {sub && <div className="mt-0.5 text-[11px] text-muted">{sub}</div>}
+      <span className="truncate text-[12px] font-medium text-muted">{label}</span>
+      <span className="truncate text-[26px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+        {value}
+      </span>
+      {sub && <span className="truncate text-[11.5px] text-muted">{sub}</span>}
     </>
   );
+  const cls =
+    'flex min-w-0 flex-col gap-2 rounded-[18px] border border-[var(--card-border)] bg-card p-3.5 shadow-[var(--shadow)]';
   return to ? (
-    <Link to={to} className="panel focus-ring block p-3 hover:bg-surface-2" data-tile={label}>
+    <Link
+      to={to}
+      className={`${cls} focus-ring transition-transform duration-200 hover:-translate-y-0.5 hover:bg-row-hover`}
+      data-tile={label}
+    >
       {body}
     </Link>
   ) : (
-    <div className="panel p-3" data-tile={label}>
+    <div className={cls} data-tile={label}>
       {body}
     </div>
   );
 }
 
 const range = (s: { from: string; to: string }) => `${formatDayUS(s.from)} – ${formatDayUS(s.to)}`;
+/** $1,200 instead of $1,200.00 (cents only when there are some). */
+const money = (n: number) => formatMoney(n).replace(/\.00$/, '');
 
 /** Below / met / above as one segmented bar, with counts in text (never color alone). */
 function PlanBar({ s, title }: { s: PlanSummary; title: string }) {
@@ -55,39 +65,43 @@ function PlanBar({ s, title }: { s: PlanSummary; title: string }) {
   const seg = (n: number, cls: string, label: string) =>
     n > 0 ? (
       <div
-        className={`${cls} h-full first:rounded-l-[4px] last:rounded-r-[4px]`}
+        className={`${cls} h-full`}
         style={{ width: `${(n / Math.max(1, total)) * 100}%` }}
         title={`${label}: ${n} of ${total}`}
       />
     ) : null;
   return (
-    <div className="panel p-3" data-plan={title}>
-      <div className="flex items-baseline justify-between">
-        <div className="font-medium">{title}</div>
-        <div className="text-[11px] text-muted">{range(s)}</div>
+    <div className="panel flex flex-col gap-3 !rounded-[18px] p-4" data-plan={title}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span className="font-semibold">{title}</span>
+        <span className="text-[11.5px] text-muted tabular-nums">{range(s)}</span>
       </div>
-      <div className="mt-1 text-[11px] text-muted">
-        Plan per truck {formatMoney(s.plan)} · total gross{' '}
-        <span className="mono text-text">{formatMoney(s.total_amount)}</span>
+      <div className="text-[12px] text-muted">
+        Plan per truck <span className="tabular-nums text-text-2">{money(s.plan)}</span> · total
+        gross <span className="font-semibold tabular-nums text-text">{money(s.total_amount)}</span>
       </div>
-      <div className="mt-3 flex h-[10px] gap-[2px]" aria-hidden>
+      <div
+        className="flex h-2.5 gap-[2px] overflow-hidden rounded-full bg-[var(--seg)]"
+        role="img"
+        aria-label={`Below plan ${s.below}, met ${s.met}, above ${s.above}`}
+      >
         {seg(s.below, 'bg-danger', 'Below plan')}
         {seg(s.met, 'bg-ok', 'Met plan')}
         {seg(s.above, 'bg-accent', 'Above plan')}
       </div>
-      <div className="mt-2 grid grid-cols-3 gap-2 text-[12px]">
-        <div>
-          <ArrowDownRight size={12} className="mr-1 inline text-danger" />
-          Below <b className="mono">{s.below}</b>
-        </div>
-        <div>
-          <CheckCircle2 size={12} className="mr-1 inline text-ok" />
-          Met <b className="mono">{s.met}</b>
-        </div>
-        <div>
-          <ArrowUpRight size={12} className="mr-1 inline text-accent" />
-          Above <b className="mono">{s.above}</b>
-        </div>
+      <div className="grid grid-cols-3 gap-2 text-[12px]">
+        <span className="flex items-center gap-1">
+          <ArrowDownRight size={13} className="flex-none text-danger" aria-hidden />
+          Below <b className="tabular-nums">{s.below}</b>
+        </span>
+        <span className="flex items-center gap-1">
+          <CheckCircle2 size={13} className="flex-none text-ok" aria-hidden />
+          Met <b className="tabular-nums">{s.met}</b>
+        </span>
+        <span className="flex items-center gap-1">
+          <ArrowUpRight size={13} className="flex-none text-accent" aria-hidden />
+          Above <b className="tabular-nums">{s.above}</b>
+        </span>
       </div>
     </div>
   );
@@ -103,33 +117,36 @@ function DriverList({
   mode: 'top' | 'bottom';
 }) {
   return (
-    <div className="panel" data-list={title}>
-      <div className="border-b border-line px-3 py-2 font-medium">{title}</div>
+    <div className="panel flex flex-col !rounded-[18px]" data-list={title}>
+      <div className="border-b border-line px-4 py-3 font-semibold">{title}</div>
       {rows.length === 0 ? (
-        <div className="p-3 text-[12px] text-muted">
+        <div className="px-4 py-5 text-[12.5px] text-muted">
           {mode === 'bottom' ? 'Every truck is on plan.' : 'No gross entered yet.'}
         </div>
       ) : (
-        <table className="data-table">
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={r.truck_id}>
-                <td className="mono w-[24px] text-muted">{i + 1}</td>
-                <td>
-                  <div className="truncate">{r.driver || r.truck_id}</div>
-                  <div className="text-[11px] text-muted">
-                    #{r.unit} · {r.dispatcher}
-                  </div>
-                </td>
-                <td className="mono text-right">{formatMoney(r.amount)}</td>
-                <td className={`mono text-right ${r.diff < 0 ? 'text-danger' : 'text-ok'}`}>
-                  {r.diff >= 0 ? '+' : ''}
-                  {formatMoney(r.diff)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ol className="flex flex-col py-1">
+          {rows.map((r, i) => (
+            <li
+              key={r.truck_id}
+              className="grid grid-cols-[22px_minmax(0,1fr)_auto_auto] items-center gap-x-3 border-b border-line px-4 py-2 last:border-b-0"
+            >
+              <span className="text-[12px] text-faint tabular-nums">{i + 1}</span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">{titleCase(r.driver) || r.truck_id}</span>
+                <span className="truncate text-[11.5px] text-muted">
+                  Unit <span className="mono">{r.unit}</span> · {titleCase(r.dispatcher)}
+                </span>
+              </span>
+              <span className="text-right font-medium tabular-nums">{money(r.amount)}</span>
+              <span
+                className={`min-w-[72px] text-right text-[12px] tabular-nums ${r.diff < 0 ? 'text-danger' : 'text-ok'}`}
+              >
+                {r.diff >= 0 ? '+' : ''}
+                {money(r.diff)}
+              </span>
+            </li>
+          ))}
+        </ol>
       )}
     </div>
   );
@@ -148,56 +165,61 @@ export function DashboardPage() {
   const f = d.fleet;
   const wk = weekMode === 'week' ? d.week : d.last_week;
   const wkName = weekMode === 'week' ? 'this week' : 'last week';
+  const heading = 'mb-[-4px] px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-faint';
 
   return (
     <>
-      <TopBar title="Dashboard">
-        <span className="text-muted">{formatDayUS(d.day)}</span>
-      </TopBar>
-      <div className="m-3 flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="dashboard">
+      <TopBar title="Dashboard" subtitle={`${formatDayUS(d.day)} · refreshes every minute`} />
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-4 pt-2 sm:px-6 sm:pb-6"
+        data-testid="dashboard"
+      >
+        <h2 className={heading}>Fleet now</h2>
         <section
           aria-label="Fleet now"
-          className="grid grid-cols-3 gap-3 md:grid-cols-5 xl:grid-cols-9"
+          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 md:grid-cols-5 xl:grid-cols-9"
         >
           <Tile label="Trucks" value={f.trucks} sub="on the board" to="/board" />
-          <Tile label="Drivers" value={f.drivers} sub="assigned to trucks" to="/fleet" />
+          <Tile label="Drivers" value={f.drivers} sub="on trucks" to="/fleet" />
           <Tile label="Moving" value={f.moving} sub="ready + rolling" to="/board?f=active" />
-          <Tile label="Ready" value={f.ready} to="/board?f=ready" />
-          <Tile label="Shop" value={f.shop} to="/board?f=shop" />
-          <Tile label="Home" value={f.home} to="/board?f=home" />
+          <Tile label="Ready" value={f.ready} sub="waiting" to="/board?f=ready" />
+          <Tile label="Shop" value={f.shop} sub="in the shop" to="/board?f=shop" />
+          <Tile label="Home" value={f.home} sub="home time" to="/board?f=home" />
           <Tile label="Truck issue" value={f.truck_issue} sub="repair" />
-          <Tile label="Rest" value={f.rest} />
+          <Tile label="Rest" value={f.rest} sub="off duty" />
           <Tile label="Upcoming" value={f.upcoming} sub="not started" />
         </section>
 
-        <section aria-label="Gross" className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <h2 className={heading}>Gross</h2>
+        <section aria-label="Gross" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
           <Tile
             label="Gross this week"
-            value={formatMoney(d.week.total_amount)}
+            value={money(d.week.total_amount)}
             sub={`${range(d.week)} · to date`}
             to="/gross"
           />
           <Tile
             label="Gross last week"
-            value={formatMoney(d.last_week.total_amount)}
+            value={money(d.last_week.total_amount)}
             sub={range(d.last_week)}
           />
           <Tile
             label={`Gross ${d.month.label}`}
-            value={formatMoney(d.month.total_amount)}
+            value={money(d.month.total_amount)}
             sub={`${range(d.month)} · to date`}
             to="/gross/history"
           />
         </section>
 
-        <section aria-label="Plan" className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <section aria-label="Plan" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
           <PlanBar s={d.week} title="Plan this week (to date)" />
           <PlanBar s={d.last_week} title="Plan last week" />
           <PlanBar s={d.month} title={`Plan ${d.month.label} (to date)`} />
         </section>
 
-        <div className="flex items-center gap-2">
-          <div role="tablist" className="flex gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className={`${heading} !mb-0`}>Drivers</h2>
+          <div role="tablist" aria-label="Week for the weekly lists" className="seg">
             {(
               [
                 ['week', 'This week'],
@@ -207,49 +229,48 @@ export function DashboardPage() {
               <button
                 key={k}
                 role="tab"
-                className="tab"
                 aria-selected={weekMode === k}
-                data-active={weekMode === k}
                 onClick={() => setWeekMode(k)}
               >
                 {l}
               </button>
             ))}
           </div>
-          <span className="text-[11px] text-muted">for the weekly lists</span>
         </div>
-        <section aria-label="Drivers" className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <section aria-label="Drivers" className="grid grid-cols-1 gap-2.5 sm:gap-3 lg:grid-cols-2">
           <DriverList title={`Top 5 gross, ${wkName}`} rows={wk.top} mode="top" />
           <DriverList title={`Top 5 gross, ${d.month.label}`} rows={d.month.top} mode="top" />
           <DriverList title={`Below plan, ${wkName}`} rows={wk.bottom} mode="bottom" />
           <DriverList title={`Below plan, ${d.month.label}`} rows={d.month.bottom} mode="bottom" />
         </section>
 
-        <section aria-label="By dispatcher" className="panel">
-          <div className="border-b border-line px-3 py-2 font-medium">Gross by dispatcher</div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Dispatcher</th>
-                <th className="text-right">This week</th>
-                <th className="text-right">{d.month.label}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.by_dispatcher.map((r) => (
-                <tr key={r.dispatcher_id ?? 'none'}>
-                  <td>{r.dispatcher}</td>
-                  <td className="mono text-right">{formatMoney(r.week)}</td>
-                  <td className="mono text-right">{formatMoney(r.month)}</td>
+        <section aria-label="By dispatcher" className="panel overflow-hidden !rounded-[18px]">
+          <div className="border-b border-line px-4 py-3 font-semibold">Gross by dispatcher</div>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th className="!pl-4">Dispatcher</th>
+                  <th className="text-right">This week</th>
+                  <th className="!pr-4 text-right">{d.month.label}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {d.by_dispatcher.map((r) => (
+                  <tr key={r.dispatcher_id ?? 'none'}>
+                    <td className="!pl-4 font-medium">{titleCase(r.dispatcher)}</td>
+                    <td className="text-right tabular-nums">{money(r.week)}</td>
+                    <td className="!pr-4 text-right tabular-nums">{money(r.month)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
-        <p className="text-[11px] text-muted">
-          Plan: {formatMoney(d.plan_reach)} per truck per week, prorated by days for the week and
-          month so far. Met = up to 10% over the plan; above = more than that. Trucks with no gross
-          count as below plan.
+        <p className="px-1 text-[11.5px] leading-[1.5] text-muted">
+          Plan: {money(d.plan_reach)} per truck per week, prorated by days for the week and month so
+          far. Met = up to 10% over the plan; above = more than that. Trucks with no gross count as
+          below plan.
         </p>
       </div>
     </>

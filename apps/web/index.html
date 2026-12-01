@@ -2,14 +2,45 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#cfe2dc" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="JM Board" />
     <title>JM Board</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Dark theme chosen earlier: applied before the first paint (allowed by its CSP hash). -->
+    <script>
+      try {
+        var t = localStorage.getItem('jm-theme');
+        if (
+          t === 'dark' ||
+          (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+        ) {
+          document.documentElement.dataset.theme = 'dark';
+          document.querySelector('meta[name=theme-color]').content = '#0a110f';
+        }
+      } catch (e) {}
+    </script>
+    <!-- Start the sign-in check and the board data now, while the script downloads (lib/boot.ts). -->
+    <link rel="preload" href="/api/auth/me" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/api/board" as="fetch" crossorigin="anonymous" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown until the app starts: the Glass background and the logo (styles in styles.css). -->
+      <div class="boot" aria-hidden="true">
+        <div class="bg-fields">
+          <i class="f1"></i><i class="f2"></i><i class="f3"></i><i class="f4"></i><i class="f5"></i>
+        </div>
+        <img class="boot-mark" src="/jm-mark.png" alt="" width="63" height="26" />
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

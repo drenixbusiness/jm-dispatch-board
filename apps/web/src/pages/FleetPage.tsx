@@ -244,7 +244,7 @@ export function FleetPage() {
           {allTrucks.filter((t) => t.active).length} trucks
         </span>
       </TopBar>
-      <div className="mx-3 mt-3 flex flex-wrap items-center gap-2">
+      <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 sm:mx-6">
         <input
           className="input input-sm w-[240px]"
           placeholder="Search driver, unit, phone…"
@@ -264,7 +264,10 @@ export function FleetPage() {
           <UserPlus size={14} /> Add driver
         </button>
       </div>
-      <div className="m-3 flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="fleet">
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-3 pb-4 pt-3 sm:px-6 sm:pb-6"
+        data-testid="fleet"
+      >
         {unassigned.length > 0 && (
           <div className="panel p-3 text-[13px]">
             <b>Drivers without a truck:</b> {unassigned.map((d) => d.name).join(', ')}. Choose a
@@ -320,6 +323,7 @@ export function FleetPage() {
                               <select
                                 aria-label={`Move ${d.name} to truck`}
                                 className="input input-sm ml-auto w-[120px]"
+                                title="Move to another truck"
                                 value={d.truck_id ?? ''}
                                 onChange={(e) =>
                                   void patch('drivers', d.driver_id, {
@@ -381,7 +385,7 @@ export function FleetPage() {
                         <td className="whitespace-nowrap align-top text-right">
                           {t.active ? (
                             <button
-                              className="btn btn-sm btn-danger"
+                              className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
                               onClick={() =>
                                 setArchive({ kind: 'trucks', id: t.truck_id, name: `#${t.unit}` })
                               }

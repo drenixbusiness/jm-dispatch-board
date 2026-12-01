@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useQueryClient } from '@tanstack/react-query';
 import type { MeResponse } from '@jm/shared';
 import { api, onAuthError, setCsrf, type ApiError } from './api';
+import { takeEarlyMe } from './boot';
 
 type AuthState =
   | { status: 'loading' }
@@ -27,9 +28,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    api<MeResponse>('GET', '/auth/me')
-      .then(setMe)
-      .catch(() => setState({ status: 'anon' }));
+    const viaApi = () =>
+      api<MeResponse>('GET', '/auth/me')
+        .then(setMe)
+        .catch(() => setState({ status: 'anon' }));
+    // The check started at boot (in parallel with the board); the normal path if it did not run.
+    const early = takeEarlyMe();
+    if (!early) {
+      void viaApi();
+      return;
+    }
+    void early.then((r) => {
+      if (r?.body) setMe(r.body);
+      else if (r && r.status >= 400 && r.status < 500) setState({ status: 'anon' });
+      else void viaApi();
+    });
   }, [setMe]);
 
   useEffect(

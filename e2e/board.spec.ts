@@ -263,3 +263,45 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await page.getByRole('link', { name: 'Gross', exact: true }).click();
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
 });
+
+test('phone: menu drawer, truck sheet, Gross by day; no sideways page scroll', async ({
+  browser,
+}) => {
+  const { devices } = await import('@playwright/test');
+  const page = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
+  await page.goto('/');
+  await page.getByLabel('Username').fill('magnus');
+  await page.getByLabel('Password', { exact: true }).fill(PW);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByTestId('glass-board')).toBeVisible();
+  const noSideScroll = () =>
+    page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  expect(await noSideScroll()).toBe(true);
+
+  // A truck opens as a bottom sheet; Esc closes it.
+  await page.locator('[data-testid="truck-list"] [data-truck="T001"]').click();
+  await expect(page.getByTestId('truck-panel')).toBeVisible();
+  await expect(page.getByTestId('truck-panel')).toHaveAttribute('role', 'dialog');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('truck-panel')).toHaveCount(0);
+
+  // The sidebar opens as a drawer from the menu button and closes on navigation.
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  const menu = page.getByRole('dialog', { name: 'Menu' });
+  await expect(menu).toBeVisible();
+  await menu.getByRole('link', { name: 'Gross', exact: true }).click();
+  await expect(menu).toBeHidden();
+
+  // Gross on a phone: one day at a time, large fields.
+  await expect(page.getByTestId('gross-days')).toBeVisible();
+  expect(await noSideScroll()).toBe(true);
+  const amount = page.locator('input[aria-label^="Amount T001"]');
+  await expect(amount).toHaveCount(1);
+  await amount.fill('777');
+  await amount.press('Enter');
+  await expect
+    .poll(async () =>
+      (await page.request.get('/api/gross')).json().then((w) => JSON.stringify(w.entries)),
+    )
+    .toContain('777');
+});

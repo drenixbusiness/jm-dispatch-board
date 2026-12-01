@@ -6,6 +6,18 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/dev/fake-server.mjs", "3100"],
       "port": 3100
+    },
+    {
+      "name": "jm-api-fake-3000",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/dev/fake-server.mjs", "3000"],
+      "port": 3000
+    },
+    {
+      "name": "jm-web-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev:web"],
+      "port": 5173
     }
   ]
 }

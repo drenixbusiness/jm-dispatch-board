@@ -68,6 +68,7 @@ interface SheetMeta {
   title: string;
   protectedRanges: { protectedRangeId: number; description?: string }[];
   cfCount: number;
+  columnCount: number;
 }
 
 async function meta(client: SheetsClient, id: string): Promise<Map<string, SheetMeta>> {
@@ -84,6 +85,7 @@ async function meta(client: SheetsClient, id: string): Promise<Map<string, Sheet
         description: r.description ?? undefined,
       })),
       cfCount: (s.conditionalFormats ?? []).length,
+      columnCount: p.gridProperties?.columnCount ?? 0,
     });
   }
   return m;
@@ -113,7 +115,17 @@ async function run(
     for (const r of requests) out(`  - ${describe(r)}`);
     return;
   }
-  await client.spreadsheets.batchUpdate({ spreadsheetId: id, requestBody: { requests } });
+  // A sheet copied from an old board can carry tens of thousands of conditional-format rules;
+  // Google refuses one batch that large, so send it in order, in chunks.
+  const CHUNK = 2000;
+  for (let i = 0; i < requests.length; i += CHUNK) {
+    await client.spreadsheets.batchUpdate({
+      spreadsheetId: id,
+      requestBody: { requests: requests.slice(i, i + CHUNK) },
+    });
+    if (requests.length > CHUNK)
+      out(`${label}: ${Math.min(i + CHUNK, requests.length)}/${requests.length}`);
+  }
   out(`${label}: applied ${requests.length} request(s)`);
 }
 
@@ -220,6 +232,20 @@ export async function setupBoard(
   const today = tabs.get(TABS.today);
   const yesterday = tabs.get(TABS.yesterday);
   const validation = tabs.get(TABS.validation);
+
+  // A Today/Yesterday copied from an older sheet may be narrower than the board's A..R layout.
+  for (const sh of [today, yesterday]) {
+    if (sh && sh.columnCount > 0 && sh.columnCount < TODAY_WIDTH) {
+      content.push({
+        appendDimension: {
+          sheetId: sh.sheetId,
+          dimension: 'COLUMNS',
+          length: TODAY_WIDTH - sh.columnCount,
+        },
+      });
+      out(`${sh.title}: ${TODAY_WIDTH - sh.columnCount} column(s) added (board layout is A..R)`);
+    }
+  }
 
   // Today header row (the rest of the layout is written by the server's rebuildToday()).
   if (today) {

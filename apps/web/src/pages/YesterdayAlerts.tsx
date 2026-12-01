@@ -33,7 +33,7 @@ export function YesterdayPage() {
       {!snap ? (
         <Empty title="No snapshot yet">The first one is taken at 00:00 CT.</Empty>
       ) : (
-        <div className="m-3 flex min-h-0 flex-1 flex-col">
+        <div className="mx-3 mb-3 mt-2 flex min-h-0 flex-1 flex-col sm:mx-6 sm:mb-6">
           <BoardGrid
             rows={snap.trucks}
             groups={snap.groups}
@@ -67,7 +67,7 @@ export function AlertsPage() {
       {items.length === 0 ? (
         <Empty title="No open alerts">Everything is in sync.</Empty>
       ) : (
-        <div className="panel m-3 overflow-auto">
+        <div className="panel mx-3 mb-3 mt-2 overflow-auto sm:mx-6 sm:mb-6">
           <table className="data-table">
             <thead>
               <tr>

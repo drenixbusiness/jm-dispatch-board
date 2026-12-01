@@ -1,17 +1,24 @@
 import { useState } from 'react';
 
+/** Logo file: apps/web/public/jm-mark.png, 160 x 66 (2.5x of the 26 px shown); full size in docs/brand. */
+const RATIO = 160 / 66;
+
 /**
- * The JM logo from the design (assets/jm-mark.png), served from apps/web/public/jm-mark.png.
- * Until that file is added, a text mark in the same size and color stands in.
+ * The JM logo from the design. Width and height are set so the page does not move while it
+ * loads. If the file is missing, a text mark in the same size and color stands in.
  */
 export function JmMark({ height = 22 }: { height?: number }) {
   const [failed, setFailed] = useState(false);
+  const width = Math.round(height * RATIO);
   if (!failed)
     return (
       <img
         src="/jm-mark.png"
         alt="JM"
-        style={{ height, width: 'auto', display: 'block' }}
+        width={width}
+        height={height}
+        style={{ height, width, display: 'block' }}
+        decoding="async"
         onError={() => setFailed(true)}
       />
     );
