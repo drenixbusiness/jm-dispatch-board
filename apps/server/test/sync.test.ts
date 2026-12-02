@@ -97,6 +97,14 @@ describe('setup + first read + rebuild', () => {
       'Home units:',
     ]);
     expect(sheet?.rows[2]?.[5]?.f).toBe('=COUNTIF($F$13:$F$400,"READY")');
+    // Active and Total units as the original sheet counts them (H3, H4).
+    expect(sheet?.rows[2]?.[7]?.f).toBe(
+      '=' +
+        ['READY', 'DISPATCHED', 'ENROUTE', 'AT THE PU', 'AT THE DEL', 'COVERED', 'RESERVED']
+          .map((s) => `COUNTIF($F$13:$F$400,"${s}")`)
+          .join('+'),
+    );
+    expect(sheet?.rows[3]?.[7]?.f).toBe('=COUNTA($F$13:$F$400)');
     expect(getMeta(h.db, 'sheet_layout')).toBe('today-v2');
     // Each dispatcher and UPCOMING title is merged across B..N, nothing else.
     expect(titleRows(h).length).toBeGreaterThanOrEqual(3);

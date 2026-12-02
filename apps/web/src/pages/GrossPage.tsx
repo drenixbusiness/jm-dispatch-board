@@ -548,7 +548,7 @@ export function GrossPage() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 sm:px-6 sm:pb-6">
         <WeekStats s={w.stats} plan={w.plan_reach} />
         <div
-          className="panel min-h-0 flex-1 overflow-auto !rounded-[18px]"
+          className="panel gross-scroll min-h-0 flex-1 overflow-auto !rounded-[18px]"
           data-scroll-x={scrolledX || undefined}
           onScroll={(e) => {
             const x = e.currentTarget.scrollLeft > 0;

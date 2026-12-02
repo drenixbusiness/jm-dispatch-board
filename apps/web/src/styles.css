@@ -883,16 +883,56 @@ summary,
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--frost);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    backdrop-filter: blur(16px) saturate(160%);
+    /* The floating Glass surface (lists, menus), opaque: rows pass under it unseen, and the
+       scrollbar strip beside it is painted the very same color (a blur could not be matched). */
+    background: var(--gross-head-bg);
     color: var(--muted);
     font-size: 11px;
     font-weight: 500;
+    line-height: 16px;
     text-align: left;
     white-space: nowrap;
+    /* 10 + 16 + 9 + 1 = 36 px, the --gross-head-h the scrollbar lines up with. */
     padding: 10px 6px 9px;
     border-bottom: 1px solid var(--line);
+  }
+  /*
+   * The grid's card (.gross-scroll) scrolls both ways under the sticky header. The corner header
+   * cell is rounded itself (card radius 18 minus its 1 px border): a sticky cell can sit on its own
+   * layer, which the card's rounded clip does not always reach in Chrome (a square showed under the
+   * curve). The vertical scrollbar starts under the header, and its strip beside the header is
+   * painted like the header (same surface, same bottom line), so the header runs to the card's edge.
+   */
+  .gross-scroll {
+    --gross-head-h: 36px;
+    --gross-head-bg: var(--sticky);
+  }
+  @supports (color: rgb(from red r g b)) {
+    .gross-scroll {
+      --gross-head-bg: rgb(from var(--sticky) r g b / 1);
+    }
+  }
+  .gross-table thead th:first-child {
+    border-top-left-radius: 17px;
+  }
+  .gross-scroll::-webkit-scrollbar-track:vertical {
+    margin-top: calc(var(--gross-head-h) + 4px);
+  }
+  .gross-scroll::-webkit-scrollbar:vertical {
+    /* The header's surface and, on top, its bottom line, for the header's height only. Chrome does
+       not clip a scrollbar to the card's rounded corner: its top 17 px follow the card's inner
+       curve (radius 17, centered 17 px in from the card's inner top-right corner). */
+    background:
+      linear-gradient(var(--line), var(--line)) 0 calc(var(--gross-head-h) - 1px) / 100% 1px
+        no-repeat,
+      linear-gradient(var(--gross-head-bg), var(--gross-head-bg)) 0 17px / 100%
+        calc(var(--gross-head-h) - 17px) no-repeat,
+      radial-gradient(
+          circle 17px at calc(100% - 17px) 17px,
+          var(--gross-head-bg) 16.5px,
+          transparent 17px
+        )
+        0 0 / 100% 17px no-repeat;
   }
   .gross-table td {
     padding: 6px;
@@ -907,9 +947,7 @@ summary,
   }
   [data-scroll-x='true'] .gross-table td.col-driver,
   [data-scroll-x='true'] .gross-table td.col-unit {
-    background: var(--frost);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    backdrop-filter: blur(16px) saturate(160%);
+    background: var(--gross-head-bg);
   }
   .gross-table th.col-driver,
   .gross-table th.col-unit {

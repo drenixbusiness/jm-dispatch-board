@@ -513,7 +513,6 @@ export function headerBlock(
   const blank = () => Array<GridCell>(TODAY_WIDTH).fill(null);
   const rows = Array.from({ length: TODAY_HEADER_ROW }, blank);
   const F = `$F$${TODAY_FIRST_DATA_ROW}:$F$${TODAY_MAX_ROW}`;
-  const O = `$O$${TODAY_FIRST_DATA_ROW}:$O$${TODAY_MAX_ROW}`;
   // Text (company lines come from Settings) is always plain text; formulas are only ours.
   const set = (row1: number, col: number, v: string | Formula) => {
     (rows[row1 - 1] as GridCell[])[col] = v;
@@ -550,10 +549,25 @@ export function headerBlock(
   set(3, C.load, 'Active units:');
   set(3, C.eta_raw, fx(opts.activeFormula));
   set(4, C.load, 'Total units:');
-  set(4, C.eta_raw, fx(`=COUNTIF(${O},"T*")-COUNTIF(${F},"UPCOMING")`));
+  // As in the original: every truck row with a status (UPCOMING included).
+  set(4, C.eta_raw, fx(`=COUNTA(${F})`));
   rows[TODAY_HEADER_ROW - 1] = TODAY_HEADER_LABELS.map((h) => h || null);
   return rows;
 }
 
-/** Active = statuses whose group is READY or ROLLING in the Statuses tab. */
-export const ACTIVE_FORMULA = `=SUMPRODUCT(COUNTIF($F$${TODAY_FIRST_DATA_ROW}:$F$${TODAY_MAX_ROW},FILTER(${q(TABS.statuses)}!$A$2:$A,(${q(TABS.statuses)}!$D$2:$D="READY")+(${q(TABS.statuses)}!$D$2:$D="ROLLING"))))`;
+/**
+ * "Active units" as the original sheet counts them: these seven statuses. (The board's own
+ * dashboard counts by status group; this counter mirrors the original sheet.)
+ */
+export const ACTIVE_STATUSES = [
+  'READY',
+  'DISPATCHED',
+  'ENROUTE',
+  'AT THE PU',
+  'AT THE DEL',
+  'COVERED',
+  'RESERVED',
+] as const;
+export const ACTIVE_FORMULA = `=${ACTIVE_STATUSES.map(
+  (s) => `COUNTIF($F$${TODAY_FIRST_DATA_ROW}:$F$${TODAY_MAX_ROW},"${s}")`,
+).join('+')}`;
