@@ -169,7 +169,7 @@ export function MetricsTab() {
       </div>
 
       <div className="grid gap-3 lg:grid-cols-3">
-        <div className="panel overflow-auto lg:col-span-2">
+        <div className="panel table-card overflow-auto lg:col-span-2">
           <table className="data-table">
             <thead>
               <tr>
@@ -197,7 +197,7 @@ export function MetricsTab() {
             </tbody>
           </table>
         </div>
-        <div className="panel overflow-auto">
+        <div className="panel table-card overflow-auto">
           <table className="data-table">
             <thead>
               <tr>

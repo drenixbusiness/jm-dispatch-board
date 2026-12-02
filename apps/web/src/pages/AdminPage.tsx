@@ -432,7 +432,7 @@ function SyncTab() {
           </pre>
         </div>
       )}
-      <div className="panel max-h-[340px] overflow-auto">
+      <div className="panel table-card max-h-[340px] overflow-auto">
         <table className="data-table">
           <thead>
             <tr>

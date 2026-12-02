@@ -313,7 +313,7 @@ export function BoardGrid(p: GridProps) {
     <Tooltip.Provider delayDuration={250}>
       <div
         ref={gridRef}
-        className="panel min-h-0 flex-1 overflow-auto"
+        className="panel table-card board-card min-h-0 flex-1 overflow-auto"
         data-testid={p.testId ?? 'board-grid'}
       >
         <table className="board-table" role="grid" aria-rowcount={flat.length}>

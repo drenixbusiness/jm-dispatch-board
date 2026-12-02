@@ -1,7 +1,10 @@
 import { useState } from 'react';
 
-/** Logo file: apps/web/public/jm-mark.png, 160 x 66 (2.5x of the 26 px shown); full size in docs/brand. */
-const RATIO = 160 / 66;
+/**
+ * Logo file: apps/web/public/jm-mark.png, 183 x 78 (3x of the 26 px shown), cut from the company
+ * logo (docs/brand/jm-logo.png): letters white inside the green shape, the same in every theme.
+ */
+const RATIO = 911 / 389;
 
 /**
  * The JM logo from the design. Width and height are set so the page does not move while it

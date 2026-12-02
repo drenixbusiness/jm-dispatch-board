@@ -852,10 +852,13 @@ summary,
     overflow-x: auto;
     /* Keep its height in a scrolling list (overflow would otherwise let it shrink to one row). */
     flex-shrink: 0;
+  }
+  /* A card that scrolls a table (class table-card: Chrome does not style scrollbars by :has()). */
+  .table-card {
     --tbl-head-h: 35px;
     --tbl-head-line: var(--line);
   }
-  .panel:has(> .board-table) {
+  .table-card.board-card {
     --tbl-head-h: 32px; /* the titles carry 10 px icons: 32 px as drawn */
     --tbl-head-line: var(--line-strong);
   }
@@ -864,10 +867,10 @@ summary,
    * beside the header is painted as the header (surface, bottom line), its top following the
    * card's inner curve, which Chrome does not clip a scrollbar to. As on the Gross grid.
    */
-  .panel:has(> .data-table, > .board-table)::-webkit-scrollbar-track:vertical {
+  .table-card::-webkit-scrollbar-track:vertical {
     margin-top: calc(var(--tbl-head-h) + 4px);
   }
-  .panel:has(> .data-table, > .board-table)::-webkit-scrollbar:vertical {
+  .table-card::-webkit-scrollbar:vertical {
     --r: calc(var(--card-r) - 1px);
     background:
       linear-gradient(var(--tbl-head-line), var(--tbl-head-line)) 0 calc(var(--tbl-head-h) - 1px) /

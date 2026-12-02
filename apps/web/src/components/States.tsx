@@ -13,7 +13,7 @@ export function Boot() {
         <i className="f4" />
         <i className="f5" />
       </div>
-      <img className="boot-mark" src="/jm-mark.png" alt="" width={63} height={26} />
+      <img className="boot-mark" src="/jm-mark.png" alt="" width={61} height={26} />
     </div>
   );
 }

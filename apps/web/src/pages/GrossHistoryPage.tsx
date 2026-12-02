@@ -286,7 +286,7 @@ export function GrossHistoryPage() {
               ))}
             </div>
             <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <div className="panel max-h-[70vh] overflow-auto !rounded-[18px]">
+              <div className="panel table-card max-h-[70vh] overflow-auto !rounded-[18px]">
                 <table className="data-table" data-testid="history-groups">
                   <thead>
                     <tr>
@@ -331,7 +331,7 @@ export function GrossHistoryPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="panel max-h-[70vh] overflow-auto !rounded-[18px]">
+              <div className="panel table-card max-h-[70vh] overflow-auto !rounded-[18px]">
                 <table className="data-table" data-testid="history-rows">
                   <thead>
                     <tr>
