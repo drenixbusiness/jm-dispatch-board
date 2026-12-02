@@ -362,6 +362,24 @@ describe('gross', () => {
     expect(code(await put(api, frank, '2026-11-04', 'T005', { amount: 'abc' }))).toBe('VAL-003');
   });
 
+  it('Plan reach starts at minus the weekly plan and rises with every amount', async () => {
+    const api = await makeApi(); // week of Mon 2026-11-02, plan 8000
+    const admin = await api.login('admin');
+    const t005 = async () =>
+      (
+        (await api.call('GET', '/api/gross?week=2026-11-06', { auth: admin })).body.trucks as {
+          truck_id: string;
+          total: number;
+          plan_reach: number | null;
+        }[]
+      ).find((t) => t.truck_id === 'T005');
+    expect(await t005()).toMatchObject({ total: 0, plan_reach: -8000 });
+    expect((await put(api, admin, '2026-11-04', 'T005', { amount: 1500 })).status).toBe(200);
+    expect(await t005()).toMatchObject({ total: 1500, plan_reach: -6500 });
+    expect((await put(api, admin, '2026-11-05', 'T005', { amount: 8000 })).status).toBe(200);
+    expect(await t005()).toMatchObject({ total: 9500, plan_reach: 1500 });
+  });
+
   it('history keeps the group of the time after a truck moves to another dispatcher', async () => {
     const api = await makeApi();
     const ceo = await api.login('ceo');

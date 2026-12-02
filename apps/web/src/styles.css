@@ -970,14 +970,20 @@ summary,
     background: var(--band);
   }
   .gross-table tr.gross-group td {
-    padding: 9px 14px 7px;
+    padding: 0;
     background: var(--band);
     color: var(--text-2);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     border-bottom: 1px solid var(--line);
+  }
+  /* The group's title (as the sheet writes it), centered in the visible part of the grid: sticky
+     at the left and as wide as the grid's visible width (--view-w, set by useViewWidth). */
+  .gross-group-title {
+    position: sticky;
+    left: 0;
+    display: flex;
+    justify-content: center;
+    width: var(--view-w, 100%);
+    padding: 8px 14px 7px;
   }
   /* Day fields: almost invisible until hovered or focused, so the grid reads like the card. */
   .gross-input {

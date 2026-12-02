@@ -112,7 +112,8 @@ test('remote change appears live with a dot and tooltip', async ({ browser }) =>
 
 test('read-only by role: a dispatch user cannot edit another group', async ({ page }) => {
   await login(page, 'magnus');
-  await expect(page.getByText('Read-only').first()).toBeVisible();
+  // A group you cannot edit carries a lock in its title row.
+  await expect(page.locator('.group-row').getByLabel('read-only').first()).toBeVisible();
   const other = cell(page, 'T002', 'load'); // FRANK's group
   await other.dblclick();
   await page.keyboard.press('Enter');

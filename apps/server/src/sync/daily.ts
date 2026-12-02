@@ -416,7 +416,8 @@ export class DailyJobs {
         dispatcher_id:
           historic && snapGroup.has(truck_id) ? (snapGroup.get(truck_id) ?? null) : current,
         total,
-        plan_reach: total > 0 ? planReach(total, plan) : null,
+        // As in the original sheet: minus the weekly plan until the truck makes gross.
+        plan_reach: planReach(total, plan),
       };
     };
     const trucks = st

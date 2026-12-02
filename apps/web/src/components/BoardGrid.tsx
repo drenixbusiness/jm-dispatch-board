@@ -32,6 +32,7 @@ import {
   type WorkingField,
 } from '@jm/shared';
 import { cellKey, type CellUi, type RemoteMark } from '../lib/live';
+import { GroupTitle, useViewWidth } from './GroupTitle';
 import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
 
@@ -142,7 +143,16 @@ export function BoardGrid(p: GridProps) {
   const [focus, setFocus] = useState<{ row: number; col: number } | null>(null);
   const [editing, setEditing] = useState<{ row: number; col: number; value: string } | null>(null);
   const [menuFor, setMenuFor] = useState<number | null>(null);
-  const tableRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement | null>(null);
+  // Group titles stay centered on screen while the grid scrolls sideways (--view-w).
+  const viewRef = useViewWidth();
+  const gridRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      tableRef.current = el;
+      viewRef(el);
+    },
+    [viewRef],
+  );
   /** Set when Enter/Esc/Tab already finished the edit, so the blur that follows does not commit twice. */
   const editDone = useRef(false);
   /** True between starting an edit and the input getting focus. */
@@ -302,7 +312,7 @@ export function BoardGrid(p: GridProps) {
   return (
     <Tooltip.Provider delayDuration={250}>
       <div
-        ref={tableRef}
+        ref={gridRef}
         className="panel min-h-0 flex-1 overflow-auto"
         data-testid={p.testId ?? 'board-grid'}
       >
@@ -341,7 +351,8 @@ export function BoardGrid(p: GridProps) {
                 <tr key={`g-${s.id}`} className="group-row" id={`group-${s.id}`}>
                   <td colSpan={COLS.length + 1}>
                     <button
-                      className="focus-ring flex w-full items-center gap-2 px-2 py-1.5 text-left"
+                      className="focus-ring sticky left-0 flex items-center justify-center px-8 py-1.5"
+                      style={{ width: 'var(--view-w, 100%)' }}
                       aria-expanded={!isCollapsed}
                       onClick={() =>
                         setCollapsed((c) => {
@@ -352,28 +363,14 @@ export function BoardGrid(p: GridProps) {
                         })
                       }
                     >
-                      {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      {s.header ? (
-                        <span className="text-[12px] text-text-2">
-                          <span className="text-muted">Main Disp:</span>{' '}
-                          <b className="text-text">{s.header.main_disp}</b>
-                          <span className="mx-2 text-muted">·</span>
-                          <span className="text-muted">Main Upd:</span> {s.header.main_upd || '—'}
-                          <span className="mx-2 text-muted">·</span>
-                          <span className="text-muted">Afterhours:</span>{' '}
-                          {s.header.afterhours || '—'}
-                        </span>
-                      ) : (
-                        <span className="text-[12px] font-semibold tracking-wide text-text-2">
-                          UPCOMING
-                        </span>
-                      )}
-                      <span className="mono text-[11px] text-muted">{s.rows.length}</span>
-                      {readOnly && (
-                        <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-line px-1.5 py-[1px] text-[10px] text-muted">
-                          <Lock size={9} /> Read-only
-                        </span>
-                      )}
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">
+                        {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                      </span>
+                      {/* As the Board sheet titles a group: Main Disp, Main Upd, Afterhours. */}
+                      <GroupTitle
+                        group={s.header ?? null}
+                        before={readOnly ? <Lock size={11} aria-label="read-only" /> : undefined}
+                      />
                     </button>
                   </td>
                 </tr>,

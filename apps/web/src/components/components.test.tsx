@@ -95,9 +95,14 @@ describe('BoardGrid', () => {
       />,
     );
     expect(screen.getAllByText('UPCOMING').length).toBe(2); // section header + pill
-    expect(screen.getAllByText('Read-only').length).toBeGreaterThanOrEqual(1);
+    // Titles as the sheet writes them; the group the user cannot edit carries a lock.
+    expect(screen.getByText('MAGNUS')).toBeTruthy();
+    expect(screen.getAllByText('Main Upd:').length).toBe(groups.length);
+    expect(
+      container.querySelectorAll('.group-row [aria-label="read-only"]').length,
+    ).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('<b>not html</b>').length).toBe(3);
-    expect(container.querySelector('b')?.textContent).toBe('MAGNUS'); // only our own markup
+    expect(container.querySelector('b')).toBeNull(); // notes are text, never markup
     expect(screen.getAllByText('$1,100.00').length).toBe(3); // plan reach 9100 - 8000
     expect(screen.getAllByText('(630) 270-6419').length).toBe(3);
   });

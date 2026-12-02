@@ -20,10 +20,13 @@ import {
   formatMoney,
   isAdmin,
   mondayOf,
+  planReach,
+  truckWeekTotal,
   type GrossDaily,
   type GrossStats,
   type GrossWeekResponse,
 } from '@jm/shared';
+import { GroupTitle, useViewWidth } from '../components/GroupTitle';
 import { Select, type SelectOption } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
@@ -282,6 +285,7 @@ export function GrossPage() {
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   // Driver and truck columns turn frosted only while the grid is scrolled sideways.
   const [scrolledX, setScrolledX] = useState(false);
+  const viewRef = useViewWidth();
   const day =
     pickedDay && pickedDay >= week && pickedDay <= addDays(week, 6)
       ? pickedDay
@@ -345,6 +349,21 @@ export function GrossPage() {
             ? 'You can change the drivers of your own group. Other groups are view only.'
             : null;
   const planCls = (n: number | null) => (n === null ? '' : n < 0 ? 'text-danger' : 'text-ok');
+  // Week total and Plan reach from the entries on screen, so they move as soon as an amount is
+  // saved: Plan reach starts at minus the weekly plan (-$8,000) and rises with every amount.
+  const totalOf = (truck: string) => truckWeekTotal(w.entries, truck);
+  const reachOf = (truck: string) => planReach(totalOf(truck), w.plan_reach) ?? -w.plan_reach;
+  const reachText = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
+  // Group titles as the Board sheet writes them (Main Disp, Main Upd, Afterhours).
+  const headerOf = (id: string | null) =>
+    id ? (live.board?.groups.find((x) => x.dispatcher_id === id) ?? null) : null;
+  const title = (g: { dispatcher_id: string | null; label: string }, editable: boolean) => (
+    <GroupTitle
+      group={headerOf(g.dispatcher_id)}
+      label={g.dispatcher_id ? g.label : undefined}
+      before={editable ? undefined : <Lock size={11} aria-label="read-only" />}
+    />
+  );
 
   const header = (
     <TopBar
@@ -441,10 +460,7 @@ export function GrossPage() {
               const editable = canEdit(g.dispatcher_id);
               return (
                 <section key={`g-${g.label}`} className="flex flex-col gap-2" aria-label={g.label}>
-                  <span className="flex items-center gap-1.5 px-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-text-2">
-                    {!editable && <Lock size={11} aria-label="read-only" />}
-                    {g.label}
-                  </span>
+                  <div className="flex justify-center px-1 pt-1">{title(g, editable)}</div>
                   {trucks.map((t) => {
                     const e = entry(day, t.truck_id);
                     return (
@@ -465,15 +481,12 @@ export function GrossPage() {
                             <span className="text-muted">
                               Week{' '}
                               <b className="mono font-semibold text-text">
-                                {t.total ? money(t.total) : '—'}
+                                {totalOf(t.truck_id) ? money(totalOf(t.truck_id)) : '—'}
                               </b>
                             </span>
-                            {t.plan_reach !== null && (
-                              <span className={`mono ${planCls(t.plan_reach)}`}>
-                                {t.plan_reach > 0 ? '+' : ''}
-                                {money(t.plan_reach)}
-                              </span>
-                            )}
+                            <span className={`mono ${planCls(reachOf(t.truck_id))}`}>
+                              {reachText(reachOf(t.truck_id))}
+                            </span>
                           </span>
                         </div>
                         {editable ? (
@@ -548,6 +561,7 @@ export function GrossPage() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 sm:px-6 sm:pb-6">
         <WeekStats s={w.stats} plan={w.plan_reach} />
         <div
+          ref={viewRef}
           className="panel gross-scroll min-h-0 flex-1 overflow-auto !rounded-[18px]"
           data-scroll-x={scrolledX || undefined}
           onScroll={(e) => {
@@ -590,13 +604,8 @@ export function GrossPage() {
                 return [
                   <tr key={`g-${g.label}`} className="gross-group">
                     <td colSpan={11}>
-                      <span className="sticky left-3.5 inline-flex items-center gap-1.5">
-                        {!editable && <Lock size={11} aria-label="read-only" />}
-                        {g.label}
-                        <span className="font-medium normal-case tracking-normal text-muted">
-                          · {trucks.length} {trucks.length === 1 ? 'truck' : 'trucks'}
-                        </span>
-                      </span>
+                      {/* Centered on screen while the grid scrolls sideways. */}
+                      <div className="gross-group-title">{title(g, editable)}</div>
                     </td>
                   </tr>,
                   ...trucks.map((t) => (
@@ -667,15 +676,15 @@ export function GrossPage() {
                       })}
                       <td className="mono text-right">
                         <span className="block pt-1 font-medium">
-                          {t.total ? money(t.total) : <span className="text-faint">—</span>}
+                          {totalOf(t.truck_id) ? (
+                            money(totalOf(t.truck_id))
+                          ) : (
+                            <span className="text-faint">—</span>
+                          )}
                         </span>
                       </td>
-                      <td className={`mono !pr-3.5 text-right ${planCls(t.plan_reach)}`}>
-                        <span className="block pt-1">
-                          {t.plan_reach === null
-                            ? ''
-                            : `${t.plan_reach > 0 ? '+' : ''}${money(t.plan_reach)}`}
-                        </span>
+                      <td className={`mono !pr-3.5 text-right ${planCls(reachOf(t.truck_id))}`}>
+                        <span className="block pt-1">{reachText(reachOf(t.truck_id))}</span>
                       </td>
                     </tr>
                   )),

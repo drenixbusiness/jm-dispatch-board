@@ -6,13 +6,15 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, UserPlus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent } from 'react';
 import { formatPhone, type Dispatcher, type Driver, type Truck } from '@jm/shared';
+import { GroupTitle } from '../components/GroupTitle';
 import { Confirm, Modal } from '../components/Modal';
 import { Select } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
+import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 import { useDispatchers } from './AdminUsers';
 
@@ -182,6 +184,7 @@ export function FleetPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const disp = useDispatchers();
+  const { board } = useLive();
   const trucks = useRef<Truck>('trucks');
   const drivers = useRef<Driver>('drivers');
   const [adding, setAdding] = useState(false);
@@ -220,7 +223,7 @@ export function FleetPage() {
       .filter((d) => d.truck_id === t.truck_id)
       .map((d) => `${d.name} ${d.phone}`)
       .join(' ');
-    return `${t.unit} ${t.truck_id} ${names}`.toLowerCase().includes(s);
+    return `${t.unit} ${names}`.toLowerCase().includes(s);
   });
   const groups: { id: string | null; label: string }[] = [
     ...[...dispatchers]
@@ -273,16 +276,25 @@ export function FleetPage() {
           if (list.length === 0) return null;
           return (
             <section key={g.id ?? 'none'} className="panel" aria-label={g.label}>
-              <div className="border-b border-line px-3 py-2 font-medium">
-                {g.label} <span className="text-muted">· {list.length}</span>
+              {/* As the Board sheet titles a group: Main Disp, Main Upd, Afterhours. */}
+              <div className="sticky left-0 flex justify-center border-b border-line px-3 py-2.5">
+                <GroupTitle
+                  group={
+                    g.id ? (board?.groups.find((x) => x.dispatcher_id === g.id) ?? null) : null
+                  }
+                  label={g.id ? g.label : undefined}
+                />
               </div>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th className="w-[90px]">Unit</th>
-                    <th>Driver(s)</th>
-                    <th className="w-[200px]">Dispatcher</th>
-                    <th className="w-[1%]" />
+                    <th>Driver</th>
+                    <th className="w-[80px]">Unit</th>
+                    <th className="w-[60px]">EQ</th>
+                    <th className="w-[150px]">Phone Number</th>
+                    <th className="w-[190px]">Dispatcher</th>
+                    <th className="w-[1%]" aria-label="Driver actions" />
+                    <th className="w-[1%]" aria-label="Truck actions" />
                   </tr>
                 </thead>
                 <tbody>
@@ -296,25 +308,61 @@ export function FleetPage() {
                         data-truck={t.truck_id}
                         className={t.active ? '' : 'opacity-60'}
                       >
-                        <td className="mono align-top">
-                          #{t.unit}
-                          <div className="text-[10px] text-muted">
-                            {t.truck_id} · {t.eq}
-                          </div>
-                        </td>
-                        <td className="align-top">
-                          {ds.length === 0 && <span className="text-muted">No driver</span>}
-                          {ds.map((d) => (
-                            <div key={d.driver_id} className="flex items-center gap-2 py-0.5">
+                        <td className="align-top font-medium">
+                          {ds.length === 0 && (
+                            <span className="font-normal text-muted">No driver</span>
+                          )}
+                          {ds.map((d, i) => (
+                            <Fragment key={d.driver_id}>
+                              {i > 0 && ' & '}
                               <span
-                                className={`whitespace-nowrap ${d.active ? '' : 'line-through'}`}
+                                className={`whitespace-nowrap ${d.active ? '' : 'text-muted line-through'}`}
                               >
                                 {d.name}
                               </span>
-                              <span className="mono whitespace-nowrap text-[11px] text-muted">
-                                {d.phone ? formatPhone(d.phone) : ''}
-                              </span>
-                              <span className="ml-auto">
+                            </Fragment>
+                          ))}
+                        </td>
+                        <td className="mono align-top">{t.unit}</td>
+                        <td className="align-top">{t.eq}</td>
+                        <td className="mono whitespace-nowrap align-top">
+                          {formatPhone(ds.find((d) => d.phone)?.phone ?? '')}
+                        </td>
+                        <td className="align-top">
+                          <Select
+                            label={`Dispatcher of unit ${t.unit}`}
+                            size="sm"
+                            value={t.dispatcher_id ?? ''}
+                            disabled={!t.active}
+                            onChange={(v) =>
+                              void patch('trucks', t.truck_id, { dispatcher_id: v || null })
+                            }
+                            className="w-full"
+                            options={[
+                              { value: '', label: 'No dispatcher' },
+                              ...dispatchers.map((d) => ({
+                                value: d.dispatcher_id,
+                                label: titleCase(d.label),
+                              })),
+                            ]}
+                          />
+                        </td>
+                        <td className="align-top">
+                          {ds.map((d) => (
+                            <div
+                              key={d.driver_id}
+                              className="flex items-center justify-end gap-2 py-0.5"
+                            >
+                              {/* A team: say whose controls these are. */}
+                              {ds.length > 1 && (
+                                <span
+                                  className="max-w-[150px] truncate text-[11px] text-muted"
+                                  title={d.name}
+                                >
+                                  {d.name}
+                                </span>
+                              )}
+                              <span>
                                 <Select
                                   label={`Move ${d.name} to truck`}
                                   size="sm"
@@ -353,31 +401,16 @@ export function FleetPage() {
                             </div>
                           ))}
                         </td>
-                        <td className="align-top">
-                          <Select
-                            label={`Dispatcher of unit ${t.unit}`}
-                            size="sm"
-                            value={t.dispatcher_id ?? ''}
-                            disabled={!t.active}
-                            onChange={(v) =>
-                              void patch('trucks', t.truck_id, { dispatcher_id: v || null })
-                            }
-                            className="w-full"
-                            options={[
-                              { value: '', label: 'No dispatcher' },
-                              ...dispatchers.map((d) => ({
-                                value: d.dispatcher_id,
-                                label: titleCase(d.label),
-                              })),
-                            ]}
-                          />
-                        </td>
                         <td className="whitespace-nowrap align-top text-right">
                           {t.active ? (
                             <button
                               className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
                               onClick={() =>
-                                setArchive({ kind: 'trucks', id: t.truck_id, name: `#${t.unit}` })
+                                setArchive({
+                                  kind: 'trucks',
+                                  id: t.truck_id,
+                                  name: `unit ${t.unit}`,
+                                })
                               }
                             >
                               Archive truck
