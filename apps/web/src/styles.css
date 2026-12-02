@@ -75,6 +75,7 @@
   --scroll-active: rgba(10, 60, 50, 0.5);
   /* Sticky table headers and columns: nearly opaque so rows scrolling under them stay hidden. */
   --sticky: rgba(241, 248, 246, 0.96);
+  --sticky-solid: var(--sticky);
   /* Frosted bars over scrolling content (table headers, sticky columns). */
   --frost: rgba(244, 250, 248, 0.55);
   /* Glass fields: a light veil, not white boxes. */
@@ -531,6 +532,7 @@ summary,
    * the blurred main pane, and a blur on every card made scrolling slow on phones.
    */
   .panel {
+    --card-r: var(--radius-lg);
     background: var(--card);
     border: 1px solid var(--card-border);
     border-radius: var(--radius-lg);
@@ -559,9 +561,8 @@ summary,
     position: sticky;
     top: 0;
     z-index: 3;
-    background: var(--frost);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    backdrop-filter: blur(16px) saturate(160%);
+    background: var(--sticky-solid);
+    line-height: 16px;
     color: var(--muted);
     font-weight: 500;
     font-size: 11px;
@@ -814,19 +815,20 @@ summary,
   }
   .data-table {
     width: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
   }
   .data-table th {
     text-align: left;
     font-size: 11px;
     font-weight: 500;
+    line-height: 16px; /* 10 + 16 + 8 + 1 = 35 px */
     color: var(--faint);
     padding: 10px 12px 8px;
     border-bottom: 1px solid var(--line);
-    /* Frosted glass: rows scrolling under it blur away. */
-    background: var(--frost);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    backdrop-filter: blur(16px) saturate(160%);
+    /* The floating Glass surface, opaque: rows pass under it unseen, and the card's rounded
+       corner clips it (a blurred cell sat on its own layer and showed a square corner). */
+    background: var(--sticky-solid);
     position: sticky;
     top: 0;
     z-index: 1;
@@ -850,6 +852,34 @@ summary,
     overflow-x: auto;
     /* Keep its height in a scrolling list (overflow would otherwise let it shrink to one row). */
     flex-shrink: 0;
+    --tbl-head-h: 35px;
+    --tbl-head-line: var(--line);
+  }
+  .panel:has(> .board-table) {
+    --tbl-head-h: 32px; /* the titles carry 10 px icons: 32 px as drawn */
+    --tbl-head-line: var(--line-strong);
+  }
+  /*
+   * A card that scrolls a table: the vertical scrollbar starts under the header, and its strip
+   * beside the header is painted as the header (surface, bottom line), its top following the
+   * card's inner curve, which Chrome does not clip a scrollbar to. As on the Gross grid.
+   */
+  .panel:has(> .data-table, > .board-table)::-webkit-scrollbar-track:vertical {
+    margin-top: calc(var(--tbl-head-h) + 4px);
+  }
+  .panel:has(> .data-table, > .board-table)::-webkit-scrollbar:vertical {
+    --r: calc(var(--card-r) - 1px);
+    background:
+      linear-gradient(var(--tbl-head-line), var(--tbl-head-line)) 0 calc(var(--tbl-head-h) - 1px) /
+        100% 1px no-repeat,
+      linear-gradient(var(--sticky-solid), var(--sticky-solid)) 0 var(--r) / 100%
+        calc(var(--tbl-head-h) - var(--r)) no-repeat,
+      radial-gradient(
+          circle var(--r) at calc(100% - var(--r)) var(--r),
+          var(--sticky-solid) calc(var(--r) - 0.5px),
+          transparent var(--r)
+        )
+        0 0 / 100% var(--r) no-repeat;
   }
   @media (max-width: 767px) {
     .data-table {
@@ -903,14 +933,13 @@ summary,
    * curve). The vertical scrollbar starts under the header, and its strip beside the header is
    * painted like the header (same surface, same bottom line), so the header runs to the card's edge.
    */
+  /* Cards drawn with Tailwind's !rounded-[18px] instead of the 22 px default. */
+  .panel.\!rounded-\[18px\] {
+    --card-r: 18px;
+  }
   .gross-scroll {
     --gross-head-h: 36px;
-    --gross-head-bg: var(--sticky);
-  }
-  @supports (color: rgb(from red r g b)) {
-    .gross-scroll {
-      --gross-head-bg: rgb(from var(--sticky) r g b / 1);
-    }
+    --gross-head-bg: var(--sticky-solid);
   }
   .gross-table thead th:first-child {
     border-top-left-radius: 17px;
@@ -1489,4 +1518,12 @@ summary,
 .login-page a:focus-visible {
   outline: 2px solid #02836f;
   outline-offset: 2px;
+}
+
+/* --sticky made opaque (sticky table headers): the same color, nothing shows through. */
+@supports (color: rgb(from red r g b)) {
+  :root,
+  [data-theme='dark'] {
+    --sticky-solid: rgb(from var(--sticky) r g b / 1);
+  }
 }

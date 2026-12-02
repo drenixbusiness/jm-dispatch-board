@@ -62,7 +62,8 @@ function csv(rows: (string | number | null)[][]): string {
 export function GrossHistoryPage() {
   const today = businessDay();
   const [params, setParams] = useSearchParams();
-  const from = params.get('from') ?? `${today.slice(0, 7)}-01`;
+  // The last 90 days by default: a new month's first days would show nothing.
+  const from = params.get('from') ?? addDays(today, -89);
   const to = params.get('to') ?? today;
   const dispatcher = params.get('dispatcher') ?? '';
   const truck = params.get('truck') ?? '';
