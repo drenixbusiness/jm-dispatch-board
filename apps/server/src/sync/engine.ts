@@ -10,7 +10,6 @@
  */
 import {
   businessDay,
-  formatDayUS,
   formatPhone,
   joinDrivers,
   logTimes,
@@ -40,18 +39,35 @@ import {
 } from '../sheets/client.js';
 import {
   HEADERS,
+  LEGACY_FIRST_DATA_ROW,
+  LEGACY_TRUCK_ID_COL,
   q,
+  SHEET_LAYOUT_VERSION,
   TABS,
   TODAY_COLS,
   TODAY_FIRST_DATA_ROW,
-  TODAY_HEADER_LABELS,
   TODAY_MAX_ROW,
   TODAY_WIDTH,
   TODAY_WORKING_COLS,
   TRUCK_ID_RE,
   colLetter,
+  isLegacyLayout,
   type TodayCol,
 } from '../sheets/layout.js';
+import {
+  ACTIVE_FORMULA,
+  groupTitle,
+  headerBlock,
+  rowLayout,
+  staticLayout,
+  statusList,
+  statusValidation,
+  toCellData,
+  fx,
+  type Company,
+  type GridCell,
+  type TabInfo,
+} from '../sheets/today-style.js';
 import type { WriteBudget } from './budget.js';
 import {
   bumpAttempts,
@@ -221,6 +237,32 @@ export class SyncEngine {
     this.random = d.random ?? Math.random;
     const est = getMeta(this.db, 'events_rows');
     this.eventsRowEstimate = est ? Number(est) : null;
+    // A release with a new Today look: rebuild (and restyle) as soon as the writer may write.
+    if (getMeta(this.db, 'sheet_layout') !== SHEET_LAYOUT_VERSION) this.needsRebuild = true;
+  }
+
+  /** Size and conditional format count of each Board tab (for the one-time layout reset). */
+  private async tabInfo(): Promise<Map<string, TabInfo>> {
+    const res = await this.call(
+      this.client.spreadsheets.get({
+        spreadsheetId: this.ids.board,
+        fields:
+          'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),conditionalFormats(ranges(sheetId)))',
+      }),
+      'layout info',
+    );
+    const out = new Map<string, TabInfo>();
+    for (const s of res.data.sheets ?? []) {
+      const p = s.properties;
+      if (!p?.title || p.sheetId === undefined || p.sheetId === null) continue;
+      out.set(p.title, {
+        sheetId: p.sheetId,
+        cfCount: (s.conditionalFormats ?? []).length,
+        rowCount: p.gridProperties?.rowCount ?? 0,
+        columnCount: p.gridProperties?.columnCount ?? 0,
+      });
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ status
@@ -473,7 +515,18 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Truck keys in column A while this layout counts as applied: an older release wrote the tab
+   * again (after a rollback, say). Apply this layout once more on the next rebuild.
+   */
+  private noteLegacyLayout(grid: readonly (readonly (CellValue | null | undefined)[])[]): void {
+    if (getMeta(this.db, 'sheet_layout') !== SHEET_LAYOUT_VERSION || !isLegacyLayout(grid)) return;
+    setMeta(this.db, 'sheet_layout', '');
+    this.needsRebuild = true;
+  }
+
   private ingestToday(grid: Grid): void {
+    this.noteLegacyLayout(grid);
     const st = this.state;
     const trucksById = new Map(st.ref.trucks.filter((t) => t.active).map((t) => [t.truck_id, t]));
     const { rows, invalid } = parseToday(grid, TODAY_FIRST_DATA_ROW);
@@ -1088,21 +1141,32 @@ export class SyncEngine {
     return vals.some((v) => ids.has(v));
   }
 
-  /** Read column A of Today and fix the truck_id -> row map (SYNC-008). */
+  /** Read the key column of Today (O; A in the earlier layout) and fix the row map (SYNC-008). */
   async verifyRowMap(): Promise<void> {
+    const key = colLetter(TODAY_COLS.truck_id);
+    const legacy = colLetter(LEGACY_TRUCK_ID_COL);
     const res = await this.call(
-      this.client.spreadsheets.values.get({
+      this.client.spreadsheets.values.batchGet({
         spreadsheetId: this.ids.board,
-        range: `${q(TABS.today)}!A1:A${TODAY_MAX_ROW}`,
+        ranges: [
+          `${q(TABS.today)}!${key}1:${key}${TODAY_MAX_ROW}`,
+          `${q(TABS.today)}!${legacy}1:${legacy}${TODAY_MAX_ROW}`,
+        ],
         valueRenderOption: 'FORMULA',
       }),
       'verify row map',
     );
+    const [keys = [], old = []] = (res.data.valueRanges ?? []).map(
+      (v) => (v.values ?? []) as CellValue[][],
+    );
     const map = new Map<string, number>();
-    (res.data.values ?? []).forEach((r, i) => {
-      const id = str((r as CellValue[])[0]).trim();
-      if (i + 1 >= TODAY_FIRST_DATA_ROW && TRUCK_ID_RE.test(id) && !map.has(id)) map.set(id, i + 1);
-    });
+    // From row 5: a sheet still in the earlier layout has trucks there (keys in A).
+    for (let i = LEGACY_FIRST_DATA_ROW - 1; i < Math.max(keys.length, old.length); i++) {
+      const k = str(keys[i]?.[0]).trim();
+      const id = k !== '' ? k : str(old[i]?.[0]).trim();
+      if (TRUCK_ID_RE.test(id) && !map.has(id)) map.set(id, i + 1);
+    }
+    this.noteLegacyLayout(old);
     this.updateRowMap(map);
   }
 
@@ -1165,55 +1229,31 @@ export class SyncEngine {
 
   // ------------------------------------------------------------------ rebuild
 
-  /** Values of the whole Today tab, rows 1..N, built from the current state. */
-  buildTodayGrid(): { grid: (CellValue | null)[][]; map: Map<string, number> } {
+  /** Company lines of the teal block, from the Settings tab. */
+  company(): Company {
     const st = this.state;
-    const blank = () => Array<CellValue | null>(TODAY_WIDTH).fill(null);
-    const grid: (CellValue | null)[][] = [];
-    const L = (i: number) => colLetter(i);
-    const F = `$${L(TODAY_COLS.status)}$${TODAY_FIRST_DATA_ROW}:$${L(TODAY_COLS.status)}$${TODAY_MAX_ROW}`;
-    const A = `$A$${TODAY_FIRST_DATA_ROW}:$A$${TODAY_MAX_ROW}`;
+    return {
+      name: st.setting('company_name'),
+      mc: st.setting('mc'),
+      usdot: st.setting('usdot'),
+      emails: st.setting('emails'),
+      phones: st.setting('phones'),
+      address: st.setting('address'),
+    };
+  }
 
-    const r1 = blank();
-    r1[TODAY_COLS.driver] = st.setting('company_name');
-    r1[TODAY_COLS.eq] = `MC ${st.setting('mc')}`;
-    r1[TODAY_COLS.phone] = `USDOT ${st.setting('usdot')}`;
-    r1[TODAY_COLS.load] = st.setting('emails');
-    r1[TODAY_COLS.origin] = st.setting('phones');
-    r1[TODAY_COLS.total] = st.setting('address');
-    const r2 = blank();
-    r2[TODAY_COLS.driver] = 'Date';
-    r2[TODAY_COLS.unit] = formatDayUS(businessDay(this.now()));
-    const r3 = blank();
-    const counters: [string, string][] = [
-      ['Ready', `=COUNTIF(${F},"READY")`],
-      ['Reserved', `=COUNTIF(${F},"RESERVED")`],
-      ['Dispatched', `=COUNTIF(${F},"DISPATCHED")`],
-      ['Enroute', `=COUNTIF(${F},"ENROUTE")`],
-      ['Shop', `=COUNTIF(${F},"SHOP")`],
-      ['Reupdate', `=COUNTIF(${F},"RE-UPDATE")`],
-      ['Home', `=COUNTIF(${F},"HOME")`],
-      [
-        'Active',
-        `=SUMPRODUCT(COUNTIF(${F},FILTER(${q(TABS.statuses)}!$A$2:$A,(${q(TABS.statuses)}!$D$2:$D="READY")+(${q(TABS.statuses)}!$D$2:$D="ROLLING"))))`,
-      ],
-      ['Total', `=COUNTIF(${A},"T*")-COUNTIF(${F},"UPCOMING")`],
-    ];
-    counters.forEach(([label, f], i) => {
-      r2[TODAY_COLS.phone + i] = label;
-      r3[TODAY_COLS.phone + i] = f;
+  /** Values of the whole Today tab, rows 1..N, built from the current state. */
+  buildTodayGrid(): { grid: GridCell[][]; map: Map<string, number> } {
+    const st = this.state;
+    const blank = () => Array<GridCell>(TODAY_WIDTH).fill(null);
+    const grid: GridCell[][] = headerBlock(this.company(), businessDay(this.now()), {
+      activeFormula: ACTIVE_FORMULA,
     });
-    grid.push(
-      r1,
-      r2,
-      r3,
-      TODAY_HEADER_LABELS.map((h) => h || null),
-    );
 
     const map = new Map<string, number>();
     const known = new Set(st.ref.dispatchers.map((d) => d.dispatcher_id));
     const ordered = st.orderedRows();
-    const truckRow = (r: TruckRow): (CellValue | null)[] => {
+    const truckRow = (r: TruckRow): GridCell[] => {
       const row = blank();
       const rowNum = grid.length + 1;
       row[TODAY_COLS.truck_id] = r.truck_id;
@@ -1227,10 +1267,13 @@ export class SyncEngine {
       row[TODAY_COLS.origin] = r.origin;
       row[TODAY_COLS.destination] = r.destination;
       row[TODAY_COLS.total] = r.total;
-      row[TODAY_COLS.plan_reach] =
-        `=IF(ISNUMBER(K${rowNum}),K${rowNum}-VALUE(VLOOKUP("plan_reach",${q(TABS.settings)}!$A:$B,2,FALSE)),"")`;
+      row[TODAY_COLS.plan_reach] = fx(
+        `=IF(ISNUMBER(K${rowNum}),K${rowNum}-VALUE(VLOOKUP("plan_reach",${q(TABS.settings)}!$A:$B,2,FALSE)),"")`,
+      );
       row[TODAY_COLS.notes] = r.notes;
-      row[TODAY_COLS.dispatch] = st.dispatcher(r.dispatcher_id)?.sort_order ?? null;
+      // As text, like the original's Dispatch dropdown ("1".."8").
+      const order = st.dispatcher(r.dispatcher_id)?.sort_order;
+      row[TODAY_COLS.dispatch] = order === undefined ? null : String(order);
       row[TODAY_COLS.version] = r.version;
       row[TODAY_COLS.updated_by] = r.updated_by;
       row[TODAY_COLS.updated_at_utc] = r.updated_at_utc;
@@ -1239,8 +1282,7 @@ export class SyncEngine {
     };
     for (const g of st.groups()) {
       const header = blank();
-      header[TODAY_COLS.driver] =
-        `Main Disp: ${g.main_disp}   Main Upd: ${g.main_upd}   Afterhours: ${g.afterhours}`;
+      header[TODAY_COLS.driver] = groupTitle(g);
       grid.push(header);
       for (const r of ordered) {
         if (r.dispatcher_id === g.dispatcher_id && !BoardState.inUpcoming(r, known))
@@ -1269,8 +1311,30 @@ export class SyncEngine {
       }
       const { grid, map } = this.buildTodayGrid();
       const todayId = this.sheetId(TABS.today);
-      const statusCol = TODAY_COLS.status;
-      const requests: Schema$Request[] = [
+      // Once per layout version (first rebuild after a release that changes the look): reset
+      // Today and Yesterday and apply the original sheet's look. Values follow right below.
+      const layoutPending = getMeta(this.db, 'sheet_layout') !== SHEET_LAYOUT_VERSION;
+      // The original's look is pasted from the hidden "Today style" tab when the Board has one.
+      let style = this.sheetIds.get(TABS.todayStyle);
+      const requests: Schema$Request[] = [];
+      if (layoutPending) {
+        try {
+          const tabs = await this.tabInfo();
+          style = tabs.get(TABS.todayStyle)?.sheetId;
+          const t = tabs.get(TABS.today);
+          const y = tabs.get(TABS.yesterday);
+          const v = tabs.get(TABS.validation);
+          if (t) requests.push(...staticLayout(t, 'today', style));
+          if (y) requests.push(...staticLayout(y, 'yesterday', style));
+          // The Status dropdown reads validation!A1:A20, as in the original sheet.
+          if (v) requests.push(statusList(v.sheetId));
+        } catch (err) {
+          this.needsRebuild = true;
+          this.onGoogleFailure(err, 'sheets.rebuild', "Today ko'rinishini yangilash (o'qish)");
+          return false;
+        }
+      }
+      requests.push(
         {
           updateCells: {
             range: {
@@ -1281,59 +1345,17 @@ export class SyncEngine {
               endColumnIndex: TODAY_WIDTH,
             },
             rows: grid.map((r) => ({
-              values: r.map((v) =>
-                typeof v === 'string' && v.startsWith('=')
-                  ? { userEnteredValue: { formulaValue: v } }
-                  : cellData(v),
-              ),
+              // Only the board's own formulas are formulas; all other text stays plain text.
+              values: r.map(toCellData),
             })),
             fields: 'userEnteredValue',
           },
         },
-        {
-          setDataValidation: {
-            range: {
-              sheetId: todayId,
-              startRowIndex: TODAY_FIRST_DATA_ROW - 1,
-              endRowIndex: TODAY_MAX_ROW,
-              startColumnIndex: statusCol,
-              endColumnIndex: statusCol + 1,
-            },
-            rule: {
-              condition: {
-                type: 'ONE_OF_RANGE',
-                values: [{ userEnteredValue: `=${q(TABS.validation)}!$A$2:$A$40` }],
-              },
-              strict: true,
-              showCustomUi: true,
-            },
-          },
-        },
-      ];
-      // Group header rows: bold, tinted. Truck rows: plain.
-      grid.forEach((r, i) => {
-        const isHeader =
-          i >= TODAY_FIRST_DATA_ROW - 1 && r[0] === null && typeof r[1] === 'string' && r[1] !== '';
-        if (!isHeader) return;
-        requests.push({
-          repeatCell: {
-            range: {
-              sheetId: todayId,
-              startRowIndex: i,
-              endRowIndex: i + 1,
-              startColumnIndex: 1,
-              endColumnIndex: 14,
-            },
-            cell: {
-              userEnteredFormat: {
-                textFormat: { bold: true },
-                backgroundColor: { red: 0.93, green: 0.94, blue: 0.96 },
-              },
-            },
-            fields: 'userEnteredFormat(textFormat,backgroundColor)',
-          },
-        });
-      });
+        // Truck rows get their column formats, dispatcher rows are merged and gray.
+        ...rowLayout(todayId, grid, style),
+      );
+      // A pasted look brings its own dropdowns (with their colors); otherwise the API's.
+      if (style === undefined) requests.push(statusValidation(todayId));
       try {
         await this.call(
           this.client.spreadsheets.batchUpdate({
@@ -1344,10 +1366,22 @@ export class SyncEngine {
         );
       } catch (err) {
         this.needsRebuild = true;
+        // A tab may have been added or removed by hand (the style tab, say): look them up again.
+        this.sheetIds.clear();
         this.onGoogleFailure(err, 'sheets.rebuild', `Today varag'ini qayta qurish (${reason})`);
         return false;
       }
       this.onGoogleSuccess();
+      if (layoutPending) {
+        setMeta(this.db, 'sheet_layout', SHEET_LAYOUT_VERSION);
+        // Yesterday was reset too: write the last snapshot again in the new layout.
+        setMeta(this.db, 'yesterday_rerender', '1');
+        this.log.info(
+          'sheets.layout',
+          `Today va Yesterday varaqlari asl jadval ko'rinishiga o'tkazildi (${SHEET_LAYOUT_VERSION}).`,
+          { upload: true },
+        );
+      }
       this.rowMap = map;
       this.rowMapCheckedAt = this.now().getTime();
       this.needsRebuild = false;

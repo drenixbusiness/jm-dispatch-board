@@ -22,7 +22,16 @@ import {
   type UserRecord,
 } from '@jm/shared';
 import type { CellValue } from '../sheets/client.js';
-import { HEADERS, NEW_COLUMNS, TODAY_COLS, TRUCK_ID_RE, type TodayCol } from '../sheets/layout.js';
+import {
+  HEADERS,
+  LEGACY_FIRST_DATA_ROW,
+  LEGACY_TRUCK_ID_COL,
+  NEW_COLUMNS,
+  TODAY_COLS,
+  todayKey,
+  TRUCK_ID_RE,
+  type TodayCol,
+} from '../sheets/layout.js';
 
 export type Grid = CellValue[][];
 
@@ -233,9 +242,16 @@ export function parseToday(grid: Grid, firstDataRow: number): TodayParse {
   const rows: TodaySheetRow[] = [];
   const invalid: { row: number; reason: string }[] = [];
   const seen = new Set<string>();
-  for (let i = firstDataRow - 1; i < grid.length; i++) {
+  // A sheet still in the earlier layout (key in A, trucks from row 5) is read from row 5.
+  let start = firstDataRow;
+  for (let i = LEGACY_FIRST_DATA_ROW - 1; i < firstDataRow - 1; i++)
+    if (TRUCK_ID_RE.test(str(grid[i]?.[LEGACY_TRUCK_ID_COL]).trim())) {
+      start = LEGACY_FIRST_DATA_ROW;
+      break;
+    }
+  for (let i = start - 1; i < grid.length; i++) {
     const cells = grid[i] ?? [];
-    const a = str(cells[TODAY_COLS.truck_id]).trim();
+    const a = todayKey(cells as CellValue[]);
     const b = str(cells[TODAY_COLS.driver]).trim();
     const f = str(cells[TODAY_COLS.status]).trim();
     if (a === '') {

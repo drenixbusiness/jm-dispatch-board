@@ -26,7 +26,7 @@ const cell = (page: Page, truck: string, col: string) =>
 async function sheetCell(page: Page, truck: string, colLetter: string): Promise<unknown> {
   await page.request.post('/__test/flush');
   const col = (await (
-    await page.request.get(`/__test/cell?range=${encodeURIComponent("'Today'!A1:A400")}`)
+    await page.request.get(`/__test/cell?range=${encodeURIComponent("'Today'!O1:O400")}`)
   ).json()) as {
     values: string[][];
   };
@@ -163,7 +163,10 @@ test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO e
   // magnus (MAGNUS group: T001) edits his own truck; FRANK's T002 is view only.
   const magnus = await open('magnus');
   expect(await magnus.locator('th').nth(2).textContent()).toMatch(/^Mon/);
-  await magnus.getByLabel('Show group').selectOption('all');
+  // Glass dropdown (not a native select): open it and pick the option.
+  await magnus.getByRole('combobox', { name: 'Show group' }).click();
+  await magnus.getByRole('option', { name: 'All groups' }).click();
+  await expect(magnus.getByRole('combobox', { name: 'Show group' })).toContainText('All groups');
   const amount = magnus.locator('input[aria-label^="Amount T001"]').first();
   await amount.fill('1001');
   await amount.press('Enter');
@@ -258,9 +261,13 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await expect(page.getByTestId('glass-board')).toBeVisible();
   // Cookie removed (as when the session expires): the next request shows the expired page.
   await page.context().clearCookies();
-  // Any request now fails with AUTH-003: opening another page makes one for sure. (Never send
-  // keys to the page blindly here: the expired page focuses its "Sign in again" button.)
-  await page.getByRole('link', { name: 'Gross', exact: true }).click();
+  // Any request now fails with AUTH-003: opening another page makes one for sure, unless a
+  // background request (the live stream connecting) got there first and the link is gone.
+  // (Never send keys to the page blindly here: the expired page focuses "Sign in again".)
+  await page
+    .getByRole('link', { name: 'Gross', exact: true })
+    .click({ timeout: 3000 })
+    .catch(() => undefined);
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
 });
 

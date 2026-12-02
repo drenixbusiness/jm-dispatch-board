@@ -4,12 +4,13 @@
  * Formatting, conditional formatting, validation and protections are re-applied each run
  * (our own protections are recognized by the "jm-board:" description prefix).
  */
-import { businessDay, STATUS_COLORS, STATUSES } from '@jm/shared';
+import { businessDay, STATUSES } from '@jm/shared';
 import type { CellValue, Schema$Request, SheetsClient } from '../sheets/client.js';
 import {
   BOARD_TAB_ORDER,
   colLetter,
   HEADERS,
+  isLegacyLayout,
   logsTabName,
   q,
   TABS,
@@ -21,6 +22,7 @@ import {
   TODAY_MAX_ROW,
   TODAY_WIDTH,
 } from '../sheets/layout.js';
+import { rowLayout, staticLayout, statusValidation } from '../sheets/today-style.js';
 import { SEED_DISPATCHERS, SEED_SHIFTS, SEED_STATUSES, seedSettings } from './seed.js';
 
 export interface SetupOptions {
@@ -69,6 +71,7 @@ interface SheetMeta {
   protectedRanges: { protectedRangeId: number; description?: string }[];
   cfCount: number;
   columnCount: number;
+  rowCount: number;
 }
 
 async function meta(client: SheetsClient, id: string): Promise<Map<string, SheetMeta>> {
@@ -86,6 +89,7 @@ async function meta(client: SheetsClient, id: string): Promise<Map<string, Sheet
       })),
       cfCount: (s.conditionalFormats ?? []).length,
       columnCount: p.gridProperties?.columnCount ?? 0,
+      rowCount: p.gridProperties?.rowCount ?? 0,
     });
   }
   return m;
@@ -129,6 +133,26 @@ async function run(
   out(`${label}: applied ${requests.length} request(s)`);
 }
 
+/** Today / Yesterday tabs whose content is still in the earlier layout (truck keys in column A). */
+async function legacyTabs(
+  client: SheetsClient,
+  boardId: string,
+  tabs: Map<string, SheetMeta>,
+): Promise<Set<string>> {
+  const titles = [TABS.today, TABS.yesterday].filter((t) => tabs.has(t));
+  if (titles.length === 0) return new Set();
+  const res = await client.spreadsheets.values.batchGet({
+    spreadsheetId: boardId,
+    ranges: titles.map((t) => `${q(t)}!A1:A${TODAY_MAX_ROW}`),
+    valueRenderOption: 'UNFORMATTED_VALUE',
+  });
+  return new Set(
+    titles.filter((_, i) =>
+      isLegacyLayout((res.data.valueRanges?.[i]?.values ?? []) as CellValue[][]),
+    ),
+  );
+}
+
 /** Create the Board spreadsheet structure. */
 export async function setupBoard(
   client: SheetsClient,
@@ -149,6 +173,19 @@ export async function setupBoard(
     if (!opts.dryRun) tabs = await meta(client, boardId);
   }
 
+  // A board in the earlier layout (keys in column A, trucks from row 5) is converted by the new
+  // server on its first rebuild. This layout's title row (row 12) would land on a truck row there,
+  // so change nothing until then. Yesterday follows a little later (re-rendered after Today).
+  const old = opts.reset ? new Set<string>() : await legacyTabs(client, boardId, tabs);
+  if (old.has(TABS.today))
+    throw new Error(
+      'Today is still in the earlier layout (truck keys in column A). Start the new release of ' +
+        'the server first: it converts Today and Yesterday on its first rebuild. Then run ' +
+        'setup-sheets again. Nothing was changed.',
+    );
+  if (old.has(TABS.yesterday))
+    out('Yesterday: still in the earlier layout, left as it is (the server re-renders it soon)');
+
   // 1. Tabs, in order
   const add: Schema$Request[] = [];
   BOARD_TAB_ORDER.forEach((title, index) => {
@@ -162,8 +199,9 @@ export async function setupBoard(
           hidden: technical,
           tabColor: technical ? GRAY : undefined,
           gridProperties: {
-            frozenRowCount: title === TABS.today || title === TABS.yesterday ? TODAY_HEADER_ROW : 1,
-            frozenColumnCount: title === TABS.today || title === TABS.yesterday ? 3 : 0,
+            // Today and Yesterday: no frozen rows, as in the original sheet (staticLayout).
+            frozenRowCount: title === TABS.today || title === TABS.yesterday ? 0 : 1,
+            frozenColumnCount: 0,
           },
         },
       },
@@ -257,7 +295,7 @@ export async function setupBoard(
       },
     });
   }
-  if (yesterday) {
+  if (yesterday && !old.has(TABS.yesterday)) {
     content.push({
       updateCells: {
         start: { sheetId: yesterday.sheetId, rowIndex: TODAY_HEADER_ROW - 1, columnIndex: 0 },
@@ -266,7 +304,8 @@ export async function setupBoard(
       },
     });
   }
-  // validation: generated lists (statuses, dispatchers, months)
+  // validation: generated lists (statuses, dispatchers, months, day statuses). No title row: as
+  // in the original sheet the statuses start at A1, where the Status dropdown reads them (A1:A20).
   if (validation) {
     const months = [
       'January',
@@ -282,7 +321,7 @@ export async function setupBoard(
       'November',
       'December',
     ];
-    const rows: CellValue[][] = [['statuses', 'dispatchers', 'months', 'day_statuses']];
+    const rows: CellValue[][] = [];
     const dayStatuses = [
       'ENROUTE',
       'HOME',
@@ -317,128 +356,35 @@ export async function setupBoard(
   }
   await run(client, boardId, content, opts, out, 'headers, seeds, lists');
 
-  // 3. Formatting, validation, conditional formatting
+  // 3. Today and Yesterday: the original sheet's look (shared with the server's rebuild). That
+  // look unmerges everything, so the dispatcher title rows now on the tab are merged and styled
+  // again right after, as the server's rebuild does (it would only redo them on its next rebuild).
+  if (!opts.dryRun) tabs = await meta(client, boardId);
+  // The original's look is pasted from the hidden "Today style" tab when the Board has one
+  // (tools/import-style); without it, the same look is built by hand.
+  const style = tabs.get(TABS.todayStyle)?.sheetId;
+  if (style !== undefined) out('Today, Yesterday: look pasted from the "Today style" tab');
   const fmt: Schema$Request[] = [];
-  const widths: [number, number][] = [
-    [TODAY_COLS.driver, 200],
-    [TODAY_COLS.unit, 60],
-    [TODAY_COLS.eq, 70],
-    [TODAY_COLS.phone, 120],
-    [TODAY_COLS.status, 130],
-    [TODAY_COLS.load, 120],
-    [TODAY_COLS.eta_raw, 170],
-    [TODAY_COLS.origin, 160],
-    [TODAY_COLS.destination, 160],
-    [TODAY_COLS.total, 95],
-    [TODAY_COLS.plan_reach, 95],
-    [TODAY_COLS.notes, 260],
-    [TODAY_COLS.dispatch, 70],
-  ];
-  for (const sh of [today, yesterday]) {
-    if (!sh) continue;
-    for (const col of [
-      TODAY_COLS.truck_id,
-      TODAY_COLS.version,
-      TODAY_COLS.updated_by,
-      TODAY_COLS.updated_at_utc,
-    ]) {
-      fmt.push({
-        updateDimensionProperties: {
-          range: { sheetId: sh.sheetId, dimension: 'COLUMNS', startIndex: col, endIndex: col + 1 },
-          properties: { hiddenByUser: true },
-          fields: 'hiddenByUser',
-        },
-      });
-    }
-    for (const [col, px] of widths) {
-      fmt.push({
-        updateDimensionProperties: {
-          range: { sheetId: sh.sheetId, dimension: 'COLUMNS', startIndex: col, endIndex: col + 1 },
-          properties: { pixelSize: px },
-          fields: 'pixelSize',
-        },
-      });
-    }
-    fmt.push({
-      repeatCell: {
-        range: {
-          sheetId: sh.sheetId,
-          startRowIndex: TODAY_FIRST_DATA_ROW - 1,
-          endRowIndex: TODAY_MAX_ROW,
-          startColumnIndex: TODAY_COLS.total,
-          endColumnIndex: TODAY_COLS.plan_reach + 1,
-        },
-        cell: { userEnteredFormat: { numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0.00' } } },
-        fields: 'userEnteredFormat.numberFormat',
-      },
-    });
-    fmt.push({
-      repeatCell: {
-        range: {
-          sheetId: sh.sheetId,
-          startRowIndex: TODAY_HEADER_ROW - 1,
-          endRowIndex: TODAY_HEADER_ROW,
-          startColumnIndex: 0,
-          endColumnIndex: TODAY_WIDTH,
-        },
-        cell: {
-          userEnteredFormat: { textFormat: { bold: true }, backgroundColor: hexToColor('#E8EAED') },
-        },
-        fields: 'userEnteredFormat(textFormat,backgroundColor)',
-      },
-    });
-    // Conditional formatting per status (light colors). Remove ours first.
-    for (let i = sh.cfCount - 1; i >= 0; i--)
-      fmt.push({ deleteConditionalFormatRule: { sheetId: sh.sheetId, index: i } });
-    for (const s of STATUSES) {
-      const c = STATUS_COLORS[s.code];
-      if (!c) continue;
-      fmt.push({
-        addConditionalFormatRule: {
-          index: 0,
-          rule: {
-            ranges: [
-              {
-                sheetId: sh.sheetId,
-                startRowIndex: TODAY_FIRST_DATA_ROW - 1,
-                endRowIndex: TODAY_MAX_ROW,
-                startColumnIndex: TODAY_COLS.status,
-                endColumnIndex: TODAY_COLS.status + 1,
-              },
-            ],
-            booleanRule: {
-              condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: s.code }] },
-              format: {
-                backgroundColor: hexToColor(c.light.bg),
-                textFormat: { foregroundColor: hexToColor(c.light.fg), bold: true },
-              },
-            },
-          },
-        },
-      });
-    }
-  }
-  if (today) {
-    fmt.push({
-      setDataValidation: {
-        range: {
-          sheetId: today.sheetId,
-          startRowIndex: TODAY_FIRST_DATA_ROW - 1,
-          endRowIndex: TODAY_MAX_ROW,
-          startColumnIndex: TODAY_COLS.status,
-          endColumnIndex: TODAY_COLS.status + 1,
-        },
-        rule: {
-          condition: {
-            type: 'ONE_OF_RANGE',
-            values: [{ userEnteredValue: `=${q(TABS.validation)}!$A$2:$A$40` }],
-          },
-          strict: true,
-          showCustomUi: true,
-        },
-      },
-    });
-  }
+  const styled = (
+    [
+      [TABS.today, 'today'],
+      [TABS.yesterday, 'yesterday'],
+    ] as const
+  ).filter(([title]) => tabs.has(title) && !old.has(title));
+  const grids = styled.length
+    ? await client.spreadsheets.values.batchGet({
+        spreadsheetId: boardId,
+        ranges: styled.map(([t]) => `${q(t)}!A1:${colLetter(TODAY_WIDTH - 1)}${TODAY_MAX_ROW}`),
+        valueRenderOption: 'UNFORMATTED_VALUE',
+      })
+    : { data: { valueRanges: [] } };
+  styled.forEach(([title, kind], i) => {
+    const sh = tabs.get(title) as SheetMeta;
+    const grid = (grids.data.valueRanges?.[i]?.values ?? []) as CellValue[][];
+    fmt.push(...staticLayout(sh, kind, style), ...rowLayout(sh.sheetId, grid, style));
+    // A pasted look brings its own dropdowns (with their colors); otherwise the API's.
+    if (kind === 'today' && style === undefined) fmt.push(statusValidation(sh.sheetId));
+  });
   const gd = tabs.get(TABS.grossDaily);
   if (gd) {
     fmt.push({
@@ -484,7 +430,13 @@ export async function applyProtections(
         },
       },
     });
-  for (const title of [TABS.yesterday, TABS.gross, TABS.validation, ...TECHNICAL_TABS]) {
+  for (const title of [
+    TABS.yesterday,
+    TABS.gross,
+    TABS.validation,
+    TABS.todayStyle,
+    ...TECHNICAL_TABS,
+  ]) {
     const sh = t.get(title);
     if (sh) hard(sh.sheetId, `${title} (read-only)`);
   }
@@ -495,6 +447,7 @@ export async function applyProtections(
       startRowIndex: 0,
       endRowIndex: TODAY_HEADER_ROW,
     });
+    hard(today.sheetId, 'Today strip (A)', cols(0, 0));
     hard(today.sheetId, 'Today truck_id', cols(TODAY_COLS.truck_id, TODAY_COLS.truck_id));
     hard(today.sheetId, 'Today Driver, Unit, EQ, Phone', cols(TODAY_COLS.driver, TODAY_COLS.phone));
     hard(today.sheetId, 'Today Plan Reach', cols(TODAY_COLS.plan_reach, TODAY_COLS.plan_reach));

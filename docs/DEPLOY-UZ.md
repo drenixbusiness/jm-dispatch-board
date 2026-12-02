@@ -138,6 +138,36 @@ Admin → Users'da dispatcher va updater'larni yarating. Logs jadvalida yozuvlar
 Kodni o'zgartirgandan keyin faqat `deploy/release.sh user@SERVER_IP`. Orqaga qaytarish:
 `sudo /opt/jm-board/current/deploy/rollback.sh`.
 
+### 02.12.2026 yangilanishi: Today asl jadval ko'rinishida
+
+Bu yangilanish Today va Yesterday varaqlarini asl "JM LLC Dispatch board" ko'rinishiga o'tkazadi. Truck
+kaliti A ustundan yashirin O ustunga ko'chadi. Tartib muhim:
+
+1. Kompyuterda (PowerShell, loyiha papkasida) yangi arxivni serverga yuboring:
+   `scp -P 2429 data\jm-board-src.tar.gz root@87.192.234.132:/root/`
+2. Serverda: `tar -xzf /root/jm-board-src.tar.gz -C /root/jm-src && cd /root/jm-src && bash deploy/server-release.sh`
+3. Board ishga tushgach (bir necha soniya), u Today va Yesterday'ni o'zi bir marta yangi ko'rinishga
+   o'tkazadi. Logs jadvalida `sheets.layout` yozuvi paydo bo'ladi ("Today va Yesterday varaqlari asl
+   jadval ko'rinishiga o'tkazildi"). Jadvalni ochib ko'ring.
+4. **Faqat shundan keyin**, kompyuterdan himoyalarni (protections) yangi qator va ustunlarga ko'chiring:
+
+```bash
+node --env-file=.env --import tsx tools/setup-sheets/index.ts --dry-run
+node --env-file=.env --import tsx tools/setup-sheets/index.ts
+```
+
+Ko'rinish (shriftlar, ranglar, status va Dispatch ro'yxatlari ranglari bilan) Board'dagi yashirin
+"Today style" varag'idan olinadi: bu asl jadval Today'ining nusxasi, u qo'shib qo'yilgan. Asl jadval
+ko'rinishi o'zgarsa, uni qayta olish uchun (keyin `setup-sheets`):
+
+```bash
+node --env-file=.env --import tsx tools/import-style/index.ts --from <asl jadval ID>
+```
+
+Today hali eski ko'rinishda bo'lsa, `setup-sheets` hech narsani o'zgartirmaydi va shuni aytadi: bir
+daqiqa kutib, qayta ishga tushiring. Orqaga qaytarilsa (`rollback.sh`), eski versiya jadvalni eski
+ko'rinishda qayta yozadi; yangi versiya qayta o'rnatilganda u yana o'zi yangi ko'rinishga o'tkazadi.
+
 ### Kundalik tekshiruv
 
 | Nima           | Buyruq (serverda)                      |

@@ -166,12 +166,11 @@ export function rid(): string {
   return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 }
 
-/** Today row (1-based) of a truck in the fake. */
+/** Today row (1-based) of a truck in the fake (key column O); -1 if it is not there. */
 export function rowOf(h: Harness, truckId: string): number {
-  const col = h.fake.peek(IDS.board, "'Today'!A1:A400");
+  const col = h.fake.peek(IDS.board, "'Today'!O1:O400");
   const i = col.findIndex((r) => r[0] === truckId);
-  if (i < 0) throw new Error(`${truckId} not on Today`);
-  return i + 1;
+  return i < 0 ? -1 : i + 1;
 }
 
 export function todayCell(h: Harness, truckId: string, colLetter: string): CellValue | undefined {

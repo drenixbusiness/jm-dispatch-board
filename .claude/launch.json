@@ -18,6 +18,15 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev:web"],
       "port": 5173
+    },
+    {
+      "name": "sheet-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "C:\\Users\\recruit5\\AppData\\Local\\Temp\\claude\\2066027b6dae6586\\11d73307-6eb4-4583-9fc9-e6b21245e9eb\\scratchpad\\serve.mjs",
+        "4180"
+      ],
+      "port": 4180
     }
   ]
 }

@@ -14,6 +14,7 @@ import {
   type Role,
 } from '@jm/shared';
 import { Confirm, Modal, OneTimePassword } from '../components/Modal';
+import { Select } from '../components/Select';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
 import { useMe } from '../lib/auth';
@@ -79,6 +80,7 @@ function UserForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
+    if (f.role === 'dispatch' && !f.dispatcher_id) return setErr('Choose the dispatcher group.');
     setBusy(true);
     try {
       await onSubmit(f);
@@ -117,35 +119,27 @@ function UserForm({
       </div>
       <label>
         <span className="label">Role</span>
-        <select
-          className="input"
+        <Select
+          label="Role"
           value={f.role}
-          onChange={(e) => setF({ ...f, role: e.target.value as Role })}
-        >
-          {ROLES.filter((r) => r !== 'ceo' || canMakeCeo || initial.role === 'ceo').map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABEL[r]}
-            </option>
-          ))}
-        </select>
+          onChange={(v) => setF({ ...f, role: v as Role })}
+          className="w-full"
+          options={ROLES.filter((r) => r !== 'ceo' || canMakeCeo || initial.role === 'ceo').map(
+            (r) => ({ value: r, label: ROLE_LABEL[r] }),
+          )}
+        />
         <span className="mt-1 block text-[11px] text-muted">{ROLE_HELP[f.role]}</span>
       </label>
       {f.role === 'dispatch' && (
         <label>
           <span className="label">Dispatcher group</span>
-          <select
-            className="input"
-            required
+          <Select
+            label="Dispatcher group"
             value={f.dispatcher_id}
-            onChange={(e) => setF({ ...f, dispatcher_id: e.target.value })}
-          >
-            <option value="">Choose…</option>
-            {dispatchers.map((d) => (
-              <option key={d.dispatcher_id} value={d.dispatcher_id}>
-                {d.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setF({ ...f, dispatcher_id: v })}
+            className="w-full"
+            options={dispatchers.map((d) => ({ value: d.dispatcher_id, label: d.label }))}
+          />
         </label>
       )}
       {f.role === 'update' && (

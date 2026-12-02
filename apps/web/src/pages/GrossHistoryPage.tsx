@@ -4,7 +4,7 @@
  * Dispatcher and driver are the ones of the time the entry was made. CSV export of the rows.
  */
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, Download, Search } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -16,6 +16,8 @@ import {
   type GrossHistoryResponse,
   type TruckRow,
 } from '@jm/shared';
+import { DateField } from '../components/DateField';
+import { Select } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
@@ -131,26 +133,18 @@ export function GrossHistoryPage() {
           aria-label="Filters"
         >
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-            <label className={`${field} w-[150px] max-sm:flex-1`}>
-              <span className="label !mb-0">From</span>
-              <input
-                type="date"
-                className={control}
-                value={from}
-                max={to}
-                onChange={(e) => set({ from: e.target.value })}
-              />
-            </label>
-            <label className={`${field} w-[150px] max-sm:flex-1`}>
-              <span className="label !mb-0">To</span>
-              <input
-                type="date"
-                className={control}
-                value={to}
-                min={from}
-                onChange={(e) => set({ to: e.target.value })}
-              />
-            </label>
+            <div className={`${field} w-[150px] max-sm:flex-1`}>
+              <span className="label !mb-0" aria-hidden>
+                From
+              </span>
+              <DateField label="From" value={from} max={to} onChange={(d) => set({ from: d })} />
+            </div>
+            <div className={`${field} w-[150px] max-sm:flex-1`}>
+              <span className="label !mb-0" aria-hidden>
+                To
+              </span>
+              <DateField label="To" value={to} min={from} onChange={(d) => set({ to: d })} />
+            </div>
             <div className="seg no-scrollbar max-w-full overflow-x-auto" aria-label="Quick ranges">
               {PRESETS.map((p) => {
                 const [a, b] = p.range(today);
@@ -168,42 +162,42 @@ export function GrossHistoryPage() {
             </div>
           </div>
           <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
-            <label className={field}>
-              <span className="label !mb-0">Dispatcher</span>
-              <span className="select-wrap">
-                <select
-                  className={`${control} w-full`}
-                  value={dispatcher}
-                  onChange={(e) => set({ dispatcher: e.target.value })}
-                >
-                  <option value="">All dispatchers</option>
-                  {disp.data?.items.map((d) => (
-                    <option key={d.dispatcher_id} value={d.dispatcher_id}>
-                      {titleCase(d.label)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
+            <div className={field}>
+              <span className="label !mb-0" aria-hidden>
+                Dispatcher
               </span>
-            </label>
-            <label className={field}>
-              <span className="label !mb-0">Driver / truck</span>
-              <span className="select-wrap">
-                <select
-                  className={`${control} w-full`}
-                  value={truck}
-                  onChange={(e) => set({ truck: e.target.value })}
-                >
-                  <option value="">All drivers</option>
-                  {trucks.map((t) => (
-                    <option key={t.truck_id} value={t.truck_id}>
-                      {titleCase(t.driver) || t.truck_id} (unit {t.unit})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
+              <Select
+                label="Dispatcher"
+                value={dispatcher}
+                onChange={(v) => set({ dispatcher: v })}
+                options={[
+                  { value: '', label: 'All dispatchers' },
+                  ...(disp.data?.items ?? []).map((d) => ({
+                    value: d.dispatcher_id,
+                    label: titleCase(d.label),
+                  })),
+                ]}
+              />
+            </div>
+            <div className={field}>
+              <span className="label !mb-0" aria-hidden>
+                Driver / truck
               </span>
-            </label>
+              <Select
+                label="Driver / truck"
+                value={truck}
+                onChange={(v) => set({ truck: v })}
+                listMinWidth={240}
+                options={[
+                  { value: '', label: 'All drivers' },
+                  ...trucks.map((t) => ({
+                    value: t.truck_id,
+                    label: titleCase(t.driver) || t.truck_id,
+                    hint: `Unit ${t.unit}`,
+                  })),
+                ]}
+              />
+            </div>
             <form
               className={field}
               onSubmit={(e) => {
@@ -230,23 +224,23 @@ export function GrossHistoryPage() {
                 </span>
               </label>
             </form>
-            <label className={field}>
-              <span className="label !mb-0">Summarize by</span>
-              <span className="select-wrap">
-                <select
-                  className={`${control} w-full`}
-                  value={groupBy}
-                  onChange={(e) => set({ by: e.target.value })}
-                >
-                  <option value="day">Day</option>
-                  <option value="week">Week</option>
-                  <option value="month">Month</option>
-                  <option value="truck">Driver</option>
-                  <option value="dispatcher">Dispatcher</option>
-                </select>
-                <ChevronDown size={14} />
+            <div className={field}>
+              <span className="label !mb-0" aria-hidden>
+                Summarize by
               </span>
-            </label>
+              <Select
+                label="Summarize by"
+                value={groupBy}
+                onChange={(v) => set({ by: v })}
+                options={[
+                  { value: 'day', label: 'Day' },
+                  { value: 'week', label: 'Week' },
+                  { value: 'month', label: 'Month' },
+                  { value: 'truck', label: 'Driver' },
+                  { value: 'dispatcher', label: 'Dispatcher' },
+                ]}
+              />
+            </div>
           </div>
         </section>
 

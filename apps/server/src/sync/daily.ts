@@ -35,8 +35,17 @@ import {
   q,
   TABS,
   TODAY_COLS,
-  TODAY_HEADER_LABELS,
+  TODAY_MAX_ROW,
+  TODAY_WIDTH,
 } from '../sheets/layout.js';
+import {
+  ACTIVE_FORMULA,
+  groupTitle,
+  headerBlock,
+  rowLayout,
+  toCellData,
+  type GridCell,
+} from '../sheets/today-style.js';
 import type { SyncEngine } from './engine.js';
 
 const LATE_AFTER_MS = 5 * 60_000;
@@ -143,20 +152,34 @@ export class DailyJobs {
     };
   }
 
-  /** Write a pending snapshot to the Snapshots and Yesterday tabs. */
+  /**
+   * Write a pending snapshot to the Snapshots and Yesterday tabs. After a layout change
+   * (`yesterday_rerender`), write the last snapshot to Yesterday again, without a new Snapshots row.
+   */
   async syncSnapshotToSheet(): Promise<boolean> {
-    const day = getMeta(this.db, 'snapshot_sheet_pending');
-    if (!day || !this.engine.writerEnabled()) return false;
-    const snap = this.db
-      .prepare(
-        'SELECT snap_day, taken_late, rows_json, groups_json FROM snapshots WHERE snap_day = ?',
-      )
-      .get(day) as
-      { snap_day: string; taken_late: number; rows_json: string; groups_json: string } | undefined;
+    if (!this.engine.writerEnabled()) return false;
+    const pending = getMeta(this.db, 'snapshot_sheet_pending');
+    const rerender = !pending && getMeta(this.db, 'yesterday_rerender') === '1';
+    if (!pending && !rerender) return false;
+    type Snap = { snap_day: string; taken_late: number; rows_json: string; groups_json: string };
+    const snap = (
+      pending
+        ? this.db
+            .prepare(
+              'SELECT snap_day, taken_late, rows_json, groups_json FROM snapshots WHERE snap_day = ?',
+            )
+            .get(pending)
+        : this.db
+            .prepare(
+              'SELECT snap_day, taken_late, rows_json, groups_json FROM snapshots ORDER BY snap_day DESC LIMIT 1',
+            )
+            .get()
+    ) as Snap | undefined;
     if (!snap) {
-      setMeta(this.db, 'snapshot_sheet_pending', '');
+      setMeta(this.db, pending ? 'snapshot_sheet_pending' : 'yesterday_rerender', '');
       return false;
     }
+    const day = snap.snap_day;
     const rows = JSON.parse(snap.rows_json) as TruckRow[];
     const groups = JSON.parse(snap.groups_json) as GroupHeader[];
     return this.engine.lock.run(async () => {
@@ -166,8 +189,9 @@ export class DailyJobs {
       const ss = this.engine.sheetIds.get(TABS.snapshots);
       if (ys === undefined || ss === undefined) return false;
       const grid = this.yesterdayGrid(snap.snap_day, rows, groups, snap.taken_late === 1);
-      const requests: Schema$Request[] = [
-        {
+      const requests: Schema$Request[] = [];
+      if (pending)
+        requests.push({
           appendCells: {
             sheetId: ss,
             rows: rows.map((r) => ({
@@ -181,21 +205,24 @@ export class DailyJobs {
             })),
             fields: 'userEnteredValue',
           },
-        },
+        });
+      requests.push(
         {
           updateCells: {
             range: {
               sheetId: ys,
               startRowIndex: 0,
-              endRowIndex: 400,
+              endRowIndex: TODAY_MAX_ROW,
               startColumnIndex: 0,
-              endColumnIndex: TODAY_COLS.dispatch + 1,
+              endColumnIndex: TODAY_WIDTH,
             },
-            rows: grid.map((r) => ({ values: r.map(cd) })),
+            // Rows below the snapshot are cleared (empty cells); text stays plain text.
+            rows: grid.map((r) => ({ values: r.map(toCellData) })),
             fields: 'userEnteredValue',
           },
         },
-      ];
+        ...rowLayout(ys, grid, this.engine.sheetIds.get(TABS.todayStyle)),
+      );
       try {
         await withTimeout(
           this.engine.client.spreadsheets.batchUpdate({
@@ -206,6 +233,7 @@ export class DailyJobs {
           'snapshot',
         );
       } catch (err) {
+        this.engine.sheetIds.clear(); // a tab may have been added or removed: look them up again
         this.engine.log.warn(
           'SYNC-003',
           'snapshot',
@@ -216,56 +244,51 @@ export class DailyJobs {
         );
         return false;
       }
-      setMeta(this.db, 'snapshot_sheet_pending', '');
+      setMeta(this.db, pending ? 'snapshot_sheet_pending' : 'yesterday_rerender', '');
+      if (pending) setMeta(this.db, 'yesterday_rerender', '');
       return true;
     });
   }
 
-  yesterdayGrid(
-    day: string,
-    rows: TruckRow[],
-    groups: GroupHeader[],
-    late: boolean,
-  ): (CellValue | null)[][] {
+  /** Yesterday in the same layout as Today (teal block, titles, dispatcher rows, trucks). */
+  yesterdayGrid(day: string, rows: TruckRow[], groups: GroupHeader[], late: boolean): GridCell[][] {
     const st = this.engine.state;
-    const w = TODAY_COLS.dispatch + 1;
-    const blank = () => Array<CellValue | null>(w).fill(null);
-    const r1 = blank();
-    r1[1] = st.setting('company_name');
-    const r2 = blank();
-    r2[1] = 'Date';
-    r2[2] = formatDayUS(day);
-    if (late) r2[4] = 'Snapshot taken late';
-    const grid = [r1, r2, blank(), TODAY_HEADER_LABELS.slice(0, w)];
+    const C = TODAY_COLS;
+    const blank = () => Array<GridCell>(TODAY_WIDTH).fill(null);
+    const grid = headerBlock(this.engine.company(), day, {
+      activeFormula: ACTIVE_FORMULA,
+      note: late ? 'Snapshot taken late (the server was down at 00:00 CT)' : undefined,
+    });
     const known = new Set(groups.map((g) => g.dispatcher_id));
     const line = (r: TruckRow) => {
       const x = blank();
-      x[0] = r.truck_id;
-      x[1] = r.driver;
-      x[2] = r.unit;
-      x[3] = r.eq;
-      x[4] = formatPhone(r.phone);
-      x[5] = r.status;
-      x[6] = r.load;
-      x[7] = r.eta_raw;
-      x[8] = r.origin;
-      x[9] = r.destination;
-      x[10] = r.total;
-      x[11] = planReach(r.total, st.planReach());
-      x[12] = r.notes;
-      x[13] = groups.find((g) => g.dispatcher_id === r.dispatcher_id)?.sort_order ?? null;
+      x[C.truck_id] = r.truck_id;
+      x[C.driver] = r.driver;
+      x[C.unit] = r.unit;
+      x[C.eq] = r.eq;
+      x[C.phone] = formatPhone(r.phone);
+      x[C.status] = r.status;
+      x[C.load] = r.load;
+      x[C.eta_raw] = r.eta_raw;
+      x[C.origin] = r.origin;
+      x[C.destination] = r.destination;
+      x[C.total] = r.total;
+      x[C.plan_reach] = planReach(r.total, st.planReach());
+      x[C.notes] = r.notes;
+      const order = groups.find((g) => g.dispatcher_id === r.dispatcher_id)?.sort_order;
+      x[C.dispatch] = order === undefined ? null : String(order); // text, like the dropdown
       return x;
     };
     for (const g of groups) {
       const h = blank();
-      h[1] = `Main Disp: ${g.main_disp}   Main Upd: ${g.main_upd}   Afterhours: ${g.afterhours}`;
+      h[C.driver] = groupTitle(g);
       grid.push(h);
       for (const r of rows)
         if (r.dispatcher_id === g.dispatcher_id && !BoardState.inUpcoming(r, known))
           grid.push(line(r));
     }
     const up = blank();
-    up[1] = 'UPCOMING';
+    up[C.driver] = 'UPCOMING';
     grid.push(up);
     for (const r of rows) if (BoardState.inUpcoming(r, known)) grid.push(line(r));
     return grid;

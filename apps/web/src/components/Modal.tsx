@@ -23,6 +23,17 @@ export function Modal({
         <Dialog.Content
           className="dialog-content glass-float max-h-[90dvh] overflow-auto"
           style={wide ? { width: 'min(620px, calc(100vw - 32px))' } : undefined}
+          // A Glass dropdown or calendar opened from the form lives outside the dialog element:
+          // clicks in it are not "outside", and Esc closes only the dropdown.
+          onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest?.('[data-floating]')) e.preventDefault();
+          }}
+          onInteractOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest?.('[data-floating]')) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (document.querySelector('[data-floating]')) e.preventDefault();
+          }}
         >
           <Dialog.Title className="mb-3 font-serif text-[18px]">{title}</Dialog.Title>
           <Dialog.Description className="sr-only">{title}</Dialog.Description>

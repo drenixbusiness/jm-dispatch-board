@@ -88,8 +88,11 @@ describe('setup-sheets', () => {
     expect(fake.peekSheet(B, 'Trucks')?.hidden).toBe(true);
     expect(fake.peekSheet(B, 'Today')?.hidden).toBe(false);
     const today = fake.peekSheet(B, 'Today');
-    expect([0, 15, 16, 17].every((c) => today?.hiddenCols.has(c))).toBe(true);
-    expect(today?.conditionalFormats).toHaveLength(17);
+    // Original sheet layout: A is the visible teal strip; key and sync columns O..R hidden.
+    expect([14, 15, 16, 17].every((c) => today?.hiddenCols.has(c))).toBe(true);
+    expect(today?.hiddenCols.has(0)).toBe(false);
+    // One color rule per status that has a color in the original dropdown (15 of 17).
+    expect(today?.conditionalFormats).toHaveLength(15);
     expect(today?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(2);
     expect(today?.protectedRanges.filter((p) => !p.warningOnly).length).toBeGreaterThanOrEqual(5);
     expect(fake.peekSheet(B, 'Yesterday')?.protectedRanges).toHaveLength(1);
@@ -104,10 +107,86 @@ describe('setup-sheets', () => {
     expect(fake.tabTitles(B)).toEqual([...BOARD_TAB_ORDER]);
     expect(fake.peek(B, "'Trucks'!A2")[0]?.[0]).toBe('T001');
     expect(fake.peek(B, "'Settings'!B3")[0]?.[0]).toBe('9000');
-    expect(fake.peekSheet(B, 'Today')?.conditionalFormats).toHaveLength(17);
+    expect(fake.peekSheet(B, 'Today')?.conditionalFormats).toHaveLength(15);
     expect(fake.peekSheet(B, 'Today')?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(
       2,
     );
+  });
+
+  it('a re-run keeps the dispatcher title rows merged, as the server left them', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.humanEdit(B, 'Today', 'B13', 'Main Disp:  MAGNUS     Main Upd:  DAVE');
+    fake.humanEdit(B, 'Today', 'B14', 'Driver One');
+    fake.humanEdit(B, 'Today', 'O14', 'T001');
+    fake.humanEdit(B, 'Yesterday', 'B13', 'UPCOMING');
+    await setupBoard(fake, B, OPTS, out);
+    // B..N of the title row (0-based, end-exclusive); the truck row stays unmerged.
+    expect(fake.peekSheet(B, 'Today')?.merges).toEqual([{ r0: 12, r1: 13, c0: 1, c1: 14 }]);
+    expect(fake.peekSheet(B, 'Yesterday')?.merges).toEqual([{ r0: 12, r1: 13, c0: 1, c1: 14 }]);
+  });
+
+  it('changes nothing while Today is still in the earlier layout (keys in A, trucks from row 5)', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.humanEdit(B, 'Today', 'A12', 'T008');
+    fake.humanEdit(B, 'Today', 'B12', 'Driver Eight');
+    const writes = fake.calls.filter((c) => c.type === 'write').length;
+    await expect(setupBoard(fake, B, OPTS, out)).rejects.toThrow(/earlier layout/);
+    expect(fake.calls.filter((c) => c.type === 'write')).toHaveLength(writes);
+    expect(fake.peek(B, "'Today'!A12:B12")).toEqual([['T008', 'Driver Eight']]);
+  });
+
+  it('leaves a Yesterday in the earlier layout as it is (the server re-renders it)', async () => {
+    const { fake, lines, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    fake.humanEdit(B, 'Yesterday', 'A12', 'T008');
+    fake.humanEdit(B, 'Yesterday', 'B12', 'Driver Eight');
+    await setupBoard(fake, B, OPTS, out);
+    expect(fake.peek(B, "'Yesterday'!A12:B12")).toEqual([['T008', 'Driver Eight']]);
+    expect(lines.some((l) => l.startsWith('Yesterday: still in the earlier layout'))).toBe(true);
+  });
+
+  it('with a "Today style" tab the look is pasted from it (dropdowns and their colors)', async () => {
+    const { fake, out } = await fresh();
+    await setupBoard(fake, B, OPTS, out);
+    await fake.spreadsheets.batchUpdate({
+      spreadsheetId: B,
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Today style' } } }] },
+    });
+    fake.humanEdit(B, 'Today', 'B13', 'Main Disp:  MAGNUS     Main Upd:  DAVE');
+    fake.humanEdit(B, 'Today', 'B14', 'Driver One');
+    fake.humanEdit(B, 'Today', 'O14', 'T001');
+    // The fake logs every dropdown request; the first run (no style tab) made the API's own.
+    const apiRules = () =>
+      ((fake.peekSheet(B, 'Today')?.dataValidation ?? []) as { rule?: unknown }[]).filter(
+        (v) => v.rule,
+      ).length;
+    const rulesBefore = apiRules();
+    expect(rulesBefore).toBeGreaterThan(0);
+    await setupBoard(fake, B, OPTS, out);
+    const today = fake.peekSheet(B, 'Today');
+    const style = fake.peekSheet(B, 'Today style');
+    const pastes = (today?.pastes ?? []).map(
+      (p) =>
+        `${p.from === style?.sheetId ? 'style' : p.from} ${p.fromRows.join('-')} > ${p.rows.join('-')} ${p.type}`,
+    );
+    // Rows 1-12 as they are, the truck row on every row below, the dispatcher row on the title
+    // row; each as formats and then dropdowns (a format paste carries no dropdown).
+    for (const [from, to] of [
+      ['0-12', '0-12'],
+      ['13-14', '12-400'],
+      ['12-13', '12-13'],
+    ])
+      for (const type of ['PASTE_FORMAT', 'PASTE_DATA_VALIDATION'])
+        expect(pastes).toContain(`style ${from} > ${to} ${type}`);
+    expect(today?.merges).toEqual([{ r0: 12, r1: 13, c0: 1, c1: 14 }]);
+    // No hand-made color rules and no API dropdown: both come with the pasted dropdown.
+    expect(today?.conditionalFormats).toHaveLength(0);
+    expect(apiRules()).toBe(rulesBefore);
+    expect(style?.protectedRanges.some((p) => p.description?.includes('Today style'))).toBe(true);
+    // As in the original sheet, the status list starts at A1 (the dropdown reads A1:A20).
+    expect(fake.peek(B, "'validation'!A1:A2")).toEqual([['RE-UPDATE'], ['LOAD ISSUE']]);
   });
 
   it('--dry-run writes nothing', async () => {
@@ -243,7 +322,7 @@ describe('migrate', () => {
     expect(fake.peek(B, "'Trucks'!A2:F")[0]).toEqual(['T001', '01', 'V', 'D1', 1, 'TRUE']);
     expect(fake.peek(B, "'Trucks'!A57:F58").map((r) => r[3])).toEqual(['', '']);
     expect(fake.peek(B, "'Drivers'!A2:E").length).toBeGreaterThan(57);
-    expect(fake.peek(B, "'Today'!A5:A")).toHaveLength(0);
+    expect(fake.peek(B, "'Today'!O13:O")).toHaveLength(0);
     await expect(migrate(fake, B, parsed, { dryRun: false }, out)).rejects.toThrow(
       /already contain data/,
     );

@@ -7,6 +7,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { BUSINESS_TZ, can, formatStamp, SHIFT_TEAMS } from '@jm/shared';
 import { useSearchParams } from 'react-router-dom';
 import { Modal } from '../components/Modal';
+import { Select } from '../components/Select';
 import { TopBar } from '../components/Shell';
 import { MetricsTab } from './AdminMetrics';
 import { useDispatchers, UsersTab } from './AdminUsers';
@@ -343,18 +344,17 @@ function RefTable({ def }: { def: KindDef }) {
                         onChange={(e) => setEdit({ ...edit, [f.key]: e.target.checked })}
                       />
                     ) : f.type === 'select' ? (
-                      <select
-                        className="input"
+                      <Select
+                        label={f.label}
                         value={String(v ?? '')}
                         disabled={ro}
-                        onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })}
-                      >
-                        {f.options?.().map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => setEdit({ ...edit, [f.key]: val })}
+                        className="w-full"
+                        options={(f.options?.() ?? []).map((o) => ({
+                          value: String(o.value),
+                          label: o.label,
+                        }))}
+                      />
                     ) : (
                       <input
                         className="input"

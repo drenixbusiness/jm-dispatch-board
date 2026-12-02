@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../http/context.js';
 import type { FakeSheets } from '../sheets/fake.js';
+import { todayKey } from '../sheets/layout.js';
 
 const cellValue = z.union([z.string(), z.number(), z.null()]);
 
@@ -21,8 +22,9 @@ export function registerTestRoutes(app: FastifyInstance, ctx: AppContext, fake: 
   /** Edit a Today cell of a truck by column letter. */
   app.post('/__test/today', async (req) => {
     const b = z.object({ truck_id: z.string(), col: z.string(), value: cellValue }).parse(req.body);
-    const col = fake.peek(ids.board, "'Today'!A1:A400");
-    const row = col.findIndex((r) => r[0] === b.truck_id) + 1;
+    // The key is in the hidden column O (A on a sheet still in the old layout).
+    const grid = fake.peek(ids.board, "'Today'!A1:R400");
+    const row = grid.findIndex((r) => todayKey(r) === b.truck_id) + 1;
     if (row < 1) return { ok: false };
     fake.humanEdit(ids.board, 'Today', `${b.col}${row}`, b.value);
     return { ok: true, row };

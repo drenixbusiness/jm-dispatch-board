@@ -75,6 +75,14 @@
   --scroll-active: rgba(10, 60, 50, 0.5);
   /* Sticky table headers and columns: nearly opaque so rows scrolling under them stay hidden. */
   --sticky: rgba(241, 248, 246, 0.96);
+  /* Frosted bars over scrolling content (table headers, sticky columns). */
+  --frost: rgba(244, 250, 248, 0.55);
+  /* Glass fields: a light veil, not white boxes. */
+  --field: rgba(255, 255, 255, 0.26);
+  --field-hover: rgba(255, 255, 255, 0.46);
+  --field-focus: rgba(255, 255, 255, 0.78);
+  --field-border: rgba(255, 255, 255, 0.5);
+  --band: rgba(255, 255, 255, 0.2);
   --scrim: rgba(10, 32, 28, 0.32);
   --blur: 24px;
   --radius-lg: 22px;
@@ -142,6 +150,12 @@
   --scroll-hover: rgba(220, 240, 235, 0.28);
   --scroll-active: rgba(220, 240, 235, 0.38);
   --sticky: rgba(17, 27, 25, 0.97);
+  --frost: rgba(16, 26, 24, 0.68);
+  --field: rgba(255, 255, 255, 0.035);
+  --field-hover: rgba(255, 255, 255, 0.065);
+  --field-focus: rgba(255, 255, 255, 0.09);
+  --field-border: rgba(255, 255, 255, 0.08);
+  --band: rgba(255, 255, 255, 0.025);
   --scrim: rgba(0, 0, 0, 0.5);
 }
 
@@ -545,7 +559,9 @@ summary,
     position: sticky;
     top: 0;
     z-index: 3;
-    background: var(--sticky);
+    background: var(--frost);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
     color: var(--muted);
     font-weight: 500;
     font-size: 11px;
@@ -655,7 +671,9 @@ summary,
     position: sticky;
     top: 31px;
     z-index: 2;
-    background: var(--sticky);
+    background: var(--frost);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
     border-bottom: 1px solid var(--line-strong);
   }
 
@@ -716,21 +734,63 @@ summary,
     border-radius: 14px;
     font-size: 12px;
   }
+  /* Text fields: a light glass veil with a white edge (not white boxes). */
   .input {
     height: 34px;
     width: 100%;
     border-radius: 12px;
-    border: 1px solid var(--chip-border);
-    background: var(--surface);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
     padding: 0 10px;
     font: inherit;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+  .input:hover {
+    background: var(--field-hover);
+  }
+  .input:focus {
+    outline: none;
+    background: var(--field-focus);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .input-sm {
     height: 26px;
     padding: 0 6px;
     border-radius: 6px;
     font-size: 12px;
+  }
+  /* Buttons that open a Glass dropdown or calendar (Select, DateField). */
+  .field-trigger {
+    border: 1px solid var(--field-border);
+    background: var(--field);
+    color: var(--text);
+    cursor: pointer;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+  .field-trigger:hover {
+    background: var(--field-hover);
+  }
+  .field-trigger[data-open],
+  .field-trigger[aria-expanded='true'] {
+    background: var(--field-focus);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .field-trigger:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .label {
     display: block;
@@ -763,10 +823,19 @@ summary,
     color: var(--faint);
     padding: 10px 12px 8px;
     border-bottom: 1px solid var(--line);
-    background: var(--sticky);
+    /* Frosted glass: rows scrolling under it blur away. */
+    background: var(--frost);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
     position: sticky;
     top: 0;
     z-index: 1;
+  }
+  .data-table tbody tr {
+    transition: background-color 120ms ease;
+  }
+  .data-table tbody tr:hover {
+    background: var(--band);
   }
   .data-table td {
     padding: 8px 12px;
@@ -779,6 +848,8 @@ summary,
   /* A table in a card scrolls sideways inside the card on narrow screens, never the page. */
   .panel:has(> .data-table) {
     overflow-x: auto;
+    /* Keep its height in a scrolling list (overflow would otherwise let it shrink to one row). */
+    flex-shrink: 0;
   }
   @media (max-width: 767px) {
     .data-table {
@@ -801,25 +872,6 @@ summary,
     padding: 20px;
   }
 
-  /* Native select with the Glass look: the chevron is an icon next to it (CSP: no data: URLs). */
-  .select-wrap {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-  }
-  .select-wrap > select {
-    appearance: none;
-    -webkit-appearance: none;
-    padding-right: 28px;
-    cursor: pointer;
-  }
-  .select-wrap > svg {
-    position: absolute;
-    right: 9px;
-    pointer-events: none;
-    color: var(--muted);
-  }
-
   /* Weekly Gross grid: fixed columns, sticky header row and sticky driver / truck columns. */
   .gross-table {
     width: 100%;
@@ -831,25 +883,33 @@ summary,
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--sticky);
+    background: var(--frost);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
     color: var(--muted);
     font-size: 11px;
     font-weight: 500;
     text-align: left;
     white-space: nowrap;
-    padding: 9px 6px 8px;
-    border-bottom: 1px solid var(--line-strong);
+    padding: 10px 6px 9px;
+    border-bottom: 1px solid var(--line);
   }
   .gross-table td {
     padding: 6px;
     border-bottom: 1px solid var(--line);
     vertical-align: top;
   }
+  /* Driver and truck stay in place when the grid scrolls sideways; they turn frosted only then. */
   .gross-table .col-driver,
   .gross-table .col-unit {
     position: sticky;
     z-index: 1;
-    background: var(--sticky);
+  }
+  [data-scroll-x='true'] .gross-table td.col-driver,
+  [data-scroll-x='true'] .gross-table td.col-unit {
+    background: var(--frost);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
   }
   .gross-table th.col-driver,
   .gross-table th.col-unit {
@@ -861,18 +921,27 @@ summary,
   }
   .gross-table .col-unit {
     left: var(--driver-w, 156px);
+  }
+  [data-scroll-x='true'] .gross-table .col-unit {
     box-shadow: inset -1px 0 0 var(--line);
   }
+  .gross-table tbody tr:not(.gross-group) {
+    transition: background-color 120ms ease;
+  }
+  .gross-table tbody tr:not(.gross-group):hover {
+    background: var(--band);
+  }
   .gross-table tr.gross-group td {
-    padding: 8px 14px 6px;
-    background: var(--sticky);
+    padding: 9px 14px 7px;
+    background: var(--band);
     color: var(--text-2);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    border-bottom: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line);
   }
+  /* Day fields: almost invisible until hovered or focused, so the grid reads like the card. */
   .gross-input {
     display: block;
     width: 100%;
@@ -880,20 +949,31 @@ summary,
     min-width: 0;
     padding: 0 7px;
     border-radius: 8px;
-    border: 1px solid var(--chip-border);
-    background: var(--surface);
+    border: 1px solid transparent;
+    background: var(--field);
     color: var(--text);
     font: inherit;
     font-size: 12px;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+  .gross-input::placeholder {
+    color: var(--faint);
+    opacity: 0.7;
+  }
+  tr:hover .gross-input {
+    border-color: var(--field-border);
   }
   .gross-input:hover {
-    border-color: var(--line-strong);
+    background: var(--field-hover);
   }
   .gross-input:focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
-    background: var(--seg-on);
+    background: var(--field-focus);
   }
   .gross-input.num {
     padding: 0 5px;
@@ -901,9 +981,8 @@ summary,
     font-feature-settings: 'tnum' 1;
     text-align: right;
   }
-  /* Day status: the real <select> sits invisibly over a compact label (native picker on phones). */
+  /* Day status (Select button in a grid cell). */
   .day-status {
-    position: relative;
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -913,30 +992,105 @@ summary,
     min-width: 46px;
     padding: 0 5px;
     border-radius: 8px;
-    border: 1px solid var(--chip-border);
-    background: var(--surface);
-    color: var(--muted);
+    border: 1px solid transparent;
+    background: var(--field);
+    color: var(--faint);
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.02em;
     white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      box-shadow 120ms ease;
   }
-  .day-status[data-set='true'] {
+  tr:hover .day-status {
+    border-color: var(--field-border);
+  }
+  .day-status:hover {
+    background: var(--field-hover);
+  }
+  .day-status.is-set {
     color: var(--accent);
     background: var(--accent-soft);
     border-color: transparent;
   }
-  .day-status:focus-within {
+  .day-status[aria-expanded='true'],
+  .day-status:focus-visible {
+    outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
   }
-  .day-status > select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
+
+  /* Checkboxes and radios in the Glass style (the check is drawn with borders: CSP, no images). */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 6px;
+    background: var(--field);
     cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+  input[type='radio'] {
+    border-radius: 50%;
+  }
+  input[type='checkbox']::after {
+    content: '';
+    width: 5px;
+    height: 9px;
+    margin-top: -2px;
+    border: solid var(--primary-fg);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg) scale(0);
+    transition: transform 120ms ease;
+  }
+  input[type='radio']::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    transform: scale(0);
+    transition: transform 120ms ease;
+  }
+  input[type='checkbox']:hover,
+  input[type='radio']:hover {
+    border-color: var(--accent);
+  }
+  input[type='checkbox']:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  input[type='checkbox']:checked::after {
+    transform: rotate(45deg) scale(1);
+  }
+  input[type='radio']:checked {
+    border-color: var(--accent);
+  }
+  input[type='radio']:checked::after {
+    transform: scale(1);
+  }
+  input[type='checkbox']:focus-visible,
+  input[type='radio']:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 }
 
@@ -1180,8 +1334,13 @@ summary,
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: #02836f;
+  border-color: rgba(19, 48, 42, 0.28);
+  background: rgba(255, 255, 255, 0.7);
   cursor: pointer;
+}
+.login-check input:checked {
+  background: #02836f;
+  border-color: #02836f;
 }
 .login-check span {
   font-size: 12.5px;

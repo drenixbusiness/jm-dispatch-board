@@ -9,7 +9,8 @@ import { Plus, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { formatPhone, type Dispatcher, type Driver, type Truck } from '@jm/shared';
 import { Confirm, Modal } from '../components/Modal';
-import { TopBar } from '../components/Shell';
+import { Select } from '../components/Select';
+import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
 import { useToast } from '../lib/toast';
@@ -46,6 +47,9 @@ function AddDriverForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
+    if (f.truckMode === 'existing' && !f.truck_id) return setErr('Choose the truck.');
+    if (f.truckMode === 'new' && !f.dispatcher_id)
+      return setErr('Choose the dispatcher of the new truck.');
     setBusy(true);
     try {
       let truckId = f.truck_id;
@@ -139,40 +143,30 @@ function AddDriverForm({
       ) : (
         <label>
           <span className="label">Truck</span>
-          <select
-            className="input"
-            required
+          <Select
+            label="Truck"
             value={f.truck_id}
-            onChange={(e) => setF({ ...f, truck_id: e.target.value })}
-          >
-            <option value="">Choose…</option>
-            {trucks
+            onChange={(v) => setF({ ...f, truck_id: v })}
+            options={trucks
               .filter((t) => t.active)
-              .map((t) => (
-                <option key={t.truck_id} value={t.truck_id}>
-                  #{t.unit} ({t.truck_id})
-                </option>
-              ))}
-          </select>
+              .map((t) => ({ value: t.truck_id, label: `Unit ${t.unit}`, hint: t.truck_id }))}
+            className="w-full"
+          />
         </label>
       )}
       <label>
         <span className="label">Dispatcher</span>
-        <select
-          className="input"
+        <Select
+          label="Dispatcher"
           value={f.dispatcher_id}
-          required={f.truckMode === 'new'}
-          onChange={(e) => setF({ ...f, dispatcher_id: e.target.value })}
-        >
-          <option value="">
-            {f.truckMode === 'new' ? 'Choose…' : 'Keep the truck’s dispatcher'}
-          </option>
-          {dispatchers.map((d) => (
-            <option key={d.dispatcher_id} value={d.dispatcher_id}>
-              {d.label}
-            </option>
-          ))}
-        </select>
+          onChange={(v) => setF({ ...f, dispatcher_id: v })}
+          placeholder={f.truckMode === 'new' ? 'Choose…' : 'Keep the truck’s dispatcher'}
+          options={[
+            ...(f.truckMode === 'new' ? [] : [{ value: '', label: 'Keep the truck’s dispatcher' }]),
+            ...dispatchers.map((d) => ({ value: d.dispatcher_id, label: titleCase(d.label) })),
+          ]}
+          className="w-full"
+        />
         <span className="mt-1 block text-[11px] text-muted">
           A new truck starts as RE-UPDATE in this dispatcher’s group on the board.
         </span>
@@ -320,26 +314,23 @@ export function FleetPage() {
                               <span className="mono whitespace-nowrap text-[11px] text-muted">
                                 {d.phone ? formatPhone(d.phone) : ''}
                               </span>
-                              <select
-                                aria-label={`Move ${d.name} to truck`}
-                                className="input input-sm ml-auto w-[120px]"
-                                title="Move to another truck"
-                                value={d.truck_id ?? ''}
-                                onChange={(e) =>
-                                  void patch('drivers', d.driver_id, {
-                                    truck_id: e.target.value || null,
-                                  })
-                                }
-                              >
-                                <option value="">No truck</option>
-                                {allTrucks
-                                  .filter((x) => x.active)
-                                  .map((x) => (
-                                    <option key={x.truck_id} value={x.truck_id}>
-                                      #{x.unit}
-                                    </option>
-                                  ))}
-                              </select>
+                              <span className="ml-auto">
+                                <Select
+                                  label={`Move ${d.name} to truck`}
+                                  size="sm"
+                                  value={d.truck_id ?? ''}
+                                  onChange={(v) =>
+                                    void patch('drivers', d.driver_id, { truck_id: v || null })
+                                  }
+                                  className="w-[120px]"
+                                  options={[
+                                    { value: '', label: 'No truck' },
+                                    ...allTrucks
+                                      .filter((x) => x.active)
+                                      .map((x) => ({ value: x.truck_id, label: `Unit ${x.unit}` })),
+                                  ]}
+                                />
+                              </span>
                               {d.active ? (
                                 <button
                                   className="btn btn-sm"
@@ -363,24 +354,23 @@ export function FleetPage() {
                           ))}
                         </td>
                         <td className="align-top">
-                          <select
-                            aria-label={`Dispatcher of #${t.unit}`}
-                            className="input input-sm"
+                          <Select
+                            label={`Dispatcher of unit ${t.unit}`}
+                            size="sm"
                             value={t.dispatcher_id ?? ''}
                             disabled={!t.active}
-                            onChange={(e) =>
-                              void patch('trucks', t.truck_id, {
-                                dispatcher_id: e.target.value || null,
-                              })
+                            onChange={(v) =>
+                              void patch('trucks', t.truck_id, { dispatcher_id: v || null })
                             }
-                          >
-                            <option value="">No dispatcher</option>
-                            {dispatchers.map((d) => (
-                              <option key={d.dispatcher_id} value={d.dispatcher_id}>
-                                {d.label}
-                              </option>
-                            ))}
-                          </select>
+                            className="w-full"
+                            options={[
+                              { value: '', label: 'No dispatcher' },
+                              ...dispatchers.map((d) => ({
+                                value: d.dispatcher_id,
+                                label: titleCase(d.label),
+                              })),
+                            ]}
+                          />
                         </td>
                         <td className="whitespace-nowrap align-top text-right">
                           {t.active ? (

@@ -6,7 +6,7 @@ import { addDays, businessDay, mondayOf } from '@jm/shared';
 import type { Config } from '../config.js';
 import { hashPassword } from '../auth/passwords.js';
 import { FakeSheets } from '../sheets/fake.js';
-import { HEADERS, TODAY_FIRST_DATA_ROW } from '../sheets/layout.js';
+import { HEADERS, TODAY_COLS, TODAY_FIRST_DATA_ROW } from '../sheets/layout.js';
 import { setupBoard, setupLogs, setupUsers } from '../setup/setup.js';
 import type { CellValue } from '../sheets/client.js';
 import { FAKE_PASSWORD, FAKE_USERS } from './fake-users.js';
@@ -79,8 +79,8 @@ export async function createSeededFake(
       'TRUE',
     ]);
     const row: CellValue[] = Array<CellValue>(18).fill('');
-    row[0] = id;
-    row[5] = status;
+    row[TODAY_COLS.truck_id] = id;
+    row[TODAY_COLS.status] = status;
     if (['DISPATCHED', 'ENROUTE', 'AT THE DEL', 'COVERED'].includes(status)) {
       row[6] = String(4400000 + i);
       row[7] = `${String(7 + (i % 20)).padStart(2, '0')} ${1 + (i % 11)} PM`;

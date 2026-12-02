@@ -43,6 +43,10 @@ interface FakeSheet {
   conditionalFormats: unknown[];
   dataValidation: unknown[];
   colWidths: Map<number, number>;
+  /** Merged ranges, 0-based and end-exclusive like the API's GridRange. */
+  merges: { r0: number; r1: number; c0: number; c1: number }[];
+  /** copyPaste requests that landed on this tab (formats are not simulated). */
+  pastes: { from: number; fromRows: [number, number]; rows: [number, number]; type: string }[];
 }
 
 interface FakeBook {
@@ -518,6 +522,8 @@ export class FakeSheets implements SheetsClient {
         conditionalFormats: [],
         dataValidation: [],
         colWidths: new Map(),
+        merges: [],
+        pastes: [],
       };
       book.sheets.push(sh);
       this.reindex(book);
@@ -667,14 +673,49 @@ export class FakeSheets implements SheetsClient {
       sh.dataValidation.push(clone(req.setDataValidation));
       return {};
     }
+    if (req.copyPaste) {
+      const { source, destination, pasteType } = req.copyPaste;
+      this.sheetById(book, source?.sheetId); // a missing source tab is a 400, as in Google
+      this.sheetById(book, destination?.sheetId).pastes.push({
+        from: source?.sheetId ?? 0,
+        fromRows: [source?.startRowIndex ?? 0, source?.endRowIndex ?? 0],
+        rows: [destination?.startRowIndex ?? 0, destination?.endRowIndex ?? 0],
+        type: pasteType ?? 'PASTE_NORMAL',
+      });
+      return {};
+    }
+    if (req.mergeCells || req.unmergeCells) {
+      const rg = (req.mergeCells ?? req.unmergeCells)?.range;
+      const sh = this.sheetById(book, rg?.sheetId);
+      const m = {
+        r0: rg?.startRowIndex ?? 0,
+        r1: rg?.endRowIndex ?? Number.MAX_SAFE_INTEGER,
+        c0: rg?.startColumnIndex ?? 0,
+        c1: rg?.endColumnIndex ?? Number.MAX_SAFE_INTEGER,
+      };
+      const meets = (o: typeof m) => o.r0 < m.r1 && m.r0 < o.r1 && o.c0 < m.c1 && m.c0 < o.c1;
+      if (req.unmergeCells) {
+        sh.merges = sh.merges.filter((o) => !meets(o));
+        return {};
+      }
+      // Google refuses a merge that overlaps an existing one.
+      if (sh.merges.some(meets))
+        throw apiError(
+          400,
+          'You must select all cells in a merged range to merge or unmerge them.',
+        );
+      sh.merges.push(m);
+      return {};
+    }
     // Formatting-only requests: accepted, no visible state in the fake.
     const formatting = [
       'repeatCell',
-      'mergeCells',
-      'unmergeCells',
       'updateBorders',
       'autoResizeDimensions',
       'updateSpreadsheetProperties',
+      'setBasicFilter',
+      'clearBasicFilter',
+      'appendDimension',
     ] as const;
     for (const k of formatting) if (req[k]) return {};
     throw apiError(400, `Fake does not support request: ${Object.keys(req).join(',')}`);

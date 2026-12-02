@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { getMeta, setMeta } from '../src/db.js';
 import { makeApi, ORIGIN, PW, uuid, type Api } from './api-harness.js';
 import { IDS } from './harness.js';
 import {
@@ -752,7 +753,7 @@ describe('admin', () => {
     expect(r.body.item).toMatchObject({ truck_id: 'T011', unit: '55' });
     expect(api.ctx.engine.needsRebuild).toBe(true);
     await api.ctx.engine.rebuildToday('test');
-    expect(api.fake.peek(IDS.board, "'Today'!A1:A60").some((x) => x[0] === 'T011')).toBe(true);
+    expect(api.fake.peek(IDS.board, "'Today'!O1:O60").some((x) => x[0] === 'T011')).toBe(true);
     const arch = await api.call('PATCH', '/api/ref/trucks/T011', { auth, body: { active: false } });
     expect(arch.status).toBe(200);
     expect(api.ctx.state.rows.has('T011')).toBe(false);
@@ -881,7 +882,18 @@ describe('snapshots and logs', () => {
     expect(api.ctx.alerts.hasOpen('SYS-003')).toBe(false);
     await engine.flushOnce();
     expect(await daily.syncSnapshotToSheet()).toBe(true);
-    expect(api.fake.peek(IDS.board, "'Yesterday'!C2")[0]?.[0]).toBe('11/06/2026');
+    // Same layout as Today: company in B2, date in F2, titles in row 12, trucks below.
+    const ys = api.fake.peekSheet(IDS.board, 'Yesterday');
+    expect(ys?.rows[1]?.[1]?.v).toBe('Joshua Meuzelaar LLC');
+    expect(ys?.rows[1]?.[5]?.f).toBe('=DATE(2026,11,6)');
+    expect(ys?.rows[11]?.[1]?.v).toBe('Driver');
+    expect(api.fake.peek(IDS.board, "'Yesterday'!O13:O40").flat()).toContain('T001');
+    // A rerender (after a layout change) rewrites Yesterday without a second Snapshots row.
+    const before = api.fake.peek(IDS.board, "'Snapshots'!A2:A400").length;
+    setMeta(api.ctx.db, 'yesterday_rerender', '1');
+    expect(await daily.syncSnapshotToSheet()).toBe(true);
+    expect(api.fake.peek(IDS.board, "'Snapshots'!A2:A400")).toHaveLength(before);
+    expect(getMeta(api.ctx.db, 'yesterday_rerender')).toBe('');
     expect(
       api.fake
         .peek(IDS.board, "'Snapshots'!A2:C30")

@@ -67,51 +67,53 @@ export function AlertsPage() {
       {items.length === 0 ? (
         <Empty title="No open alerts">Everything is in sync.</Empty>
       ) : (
-        <div className="panel mx-3 mb-3 mt-2 overflow-auto sm:mx-6 sm:mb-6">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Time (CT)</th>
-                <th>Code</th>
-                <th>Message</th>
-                {admin && <th>Detail</th>}
-                {admin && <th />}
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((a) => (
-                <tr key={a.id}>
-                  <td className="mono whitespace-nowrap">
-                    {formatStamp(new Date(a.created_at), BUSINESS_TZ)}
-                  </td>
-                  <td>
-                    <span
-                      className={`mono rounded px-1.5 py-0.5 text-[11px] ${a.level === 'critical' ? 'bg-danger text-white' : 'bg-warn-soft text-warn'}`}
-                    >
-                      {a.code}
-                    </span>
-                  </td>
-                  <td>{a.message}</td>
-                  {admin && (
-                    <td className="mono max-w-[420px] break-words text-[12px] text-muted">
-                      {a.detail}
-                    </td>
-                  )}
-                  {admin && (
-                    <td className="text-right">
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => ack.mutate(a.id)}
-                        disabled={ack.isPending}
-                      >
-                        <Check size={13} /> Acknowledge
-                      </button>
-                    </td>
-                  )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-2 sm:px-6 sm:pb-6">
+          <div className="panel">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time (CT)</th>
+                  <th>Code</th>
+                  <th>Message</th>
+                  {admin && <th>Detail</th>}
+                  {admin && <th />}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((a) => (
+                  <tr key={a.id}>
+                    <td className="mono whitespace-nowrap">
+                      {formatStamp(new Date(a.created_at), BUSINESS_TZ)}
+                    </td>
+                    <td>
+                      <span
+                        className={`mono rounded px-1.5 py-0.5 text-[11px] ${a.level === 'critical' ? 'bg-danger text-white' : 'bg-warn-soft text-warn'}`}
+                      >
+                        {a.code}
+                      </span>
+                    </td>
+                    <td>{a.message}</td>
+                    {admin && (
+                      <td className="mono max-w-[420px] break-words text-[12px] text-muted">
+                        {a.detail}
+                      </td>
+                    )}
+                    {admin && (
+                      <td className="text-right">
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => ack.mutate(a.id)}
+                          disabled={ack.isPending}
+                        >
+                          <Check size={13} /> Acknowledge
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </>

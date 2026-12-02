@@ -9,7 +9,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, ChevronRight, Lock } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   addDays,
@@ -24,6 +24,7 @@ import {
   type GrossStats,
   type GrossWeekResponse,
 } from '@jm/shared';
+import { Select, type SelectOption } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api, errorText } from '../lib/api';
@@ -104,7 +105,12 @@ function GrossInput({
   );
 }
 
-/** Day status: a compact label with the real <select> over it (native list on phones). */
+const DAY_OPTIONS: SelectOption[] = [
+  { value: '', label: 'No day status' },
+  ...DAY_STATUSES.map((x) => ({ value: x, label: DAY_LABEL[x] ?? x })),
+];
+
+/** Day status: a compact Glass button (short code) that opens the Glass list. */
 function DayStatusSelect({
   value,
   label,
@@ -117,28 +123,22 @@ function DayStatusSelect({
   onChange: (v: string | null) => void;
 }) {
   return (
-    <span
-      className={`day-status ${big ? '!h-11 !min-w-[104px] !rounded-[12px] !text-[12px]' : ''}`}
-      data-set={value ? 'true' : 'false'}
-    >
-      <span aria-hidden>
-        {value ? (big ? DAY_LABEL[value] : DAY_SHORT[value]) : big ? 'Day status' : '—'}
-      </span>
-      <ChevronDown size={big ? 14 : 10} aria-hidden className="flex-none opacity-60" />
-      <select
-        aria-label={label}
-        value={value ?? ''}
-        title={value ? DAY_LABEL[value] : 'Day status'}
-        onChange={(e) => onChange(e.target.value || null)}
-      >
-        <option value="">No day status</option>
-        {DAY_STATUSES.map((x) => (
-          <option key={x} value={x}>
-            {DAY_LABEL[x] ?? x}
-          </option>
-        ))}
-      </select>
-    </span>
+    <Select
+      label={label}
+      value={value ?? ''}
+      options={DAY_OPTIONS}
+      onChange={(v) => onChange(v || null)}
+      listMinWidth={170}
+      triggerClassName={`day-status focus-ring ${value ? 'is-set' : ''} ${big ? '!h-11 !min-w-[104px] !rounded-[12px] !text-[12px]' : ''}`}
+      renderValue={() => (
+        <span className="inline-flex items-center gap-0.5">
+          <span title={value ? DAY_LABEL[value] : 'Day status'}>
+            {value ? (big ? DAY_LABEL[value] : DAY_SHORT[value]) : big ? 'Day status' : '—'}
+          </span>
+          <ChevronDown size={big ? 14 : 10} aria-hidden className="flex-none opacity-60" />
+        </span>
+      )}
+    />
   );
 }
 
@@ -254,32 +254,6 @@ function WeekStats({ s, plan, folded }: { s: GrossStats; plan: number; folded?: 
   );
 }
 
-function Select({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <span className="select-wrap">
-      <select
-        aria-label={label}
-        className="input input-sm h-8 rounded-[16px] pl-3 max-sm:h-10"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {children}
-      </select>
-      <ChevronDown size={14} />
-    </span>
-  );
-}
-
 export function GrossPage() {
   const me = useMe();
   const user = me.user;
@@ -306,6 +280,8 @@ export function GrossPage() {
   const closed = week < thisMonday;
   // Phones show one day: today in the current week, Monday otherwise.
   const [pickedDay, setPickedDay] = useState<string | null>(null);
+  // Driver and truck columns turn frosted only while the grid is scrolled sideways.
+  const [scrolledX, setScrolledX] = useState(false);
   const day =
     pickedDay && pickedDay >= week && pickedDay <= addDays(week, 6)
       ? pickedDay
@@ -405,17 +381,20 @@ export function GrossPage() {
           <Lock size={11} /> Closed
         </span>
       )}
-      <Select label="Show group" value={scope} onChange={(v) => setParam('scope', v)}>
-        {user.role === 'dispatch' && <option value="mine">My drivers</option>}
-        <option value="all">All groups</option>
-        {w.groups
-          .filter((g) => g.dispatcher_id)
-          .map((g) => (
-            <option key={g.dispatcher_id} value={g.dispatcher_id as string}>
-              {titleCase(g.label)}
-            </option>
-          ))}
-      </Select>
+      <Select
+        label="Show group"
+        size="pill"
+        value={scope}
+        onChange={(v) => setParam('scope', v)}
+        className="min-w-[140px]"
+        options={[
+          ...(user.role === 'dispatch' ? [{ value: 'mine', label: 'My drivers' }] : []),
+          { value: 'all', label: 'All groups' },
+          ...w.groups
+            .filter((g) => g.dispatcher_id)
+            .map((g) => ({ value: g.dispatcher_id as string, label: titleCase(g.label) })),
+        ]}
+      />
     </TopBar>
   );
 
@@ -568,7 +547,14 @@ export function GrossPage() {
       {noteBar}
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 sm:px-6 sm:pb-6">
         <WeekStats s={w.stats} plan={w.plan_reach} />
-        <div className="panel min-h-0 flex-1 overflow-auto !rounded-[18px]">
+        <div
+          className="panel min-h-0 flex-1 overflow-auto !rounded-[18px]"
+          data-scroll-x={scrolledX || undefined}
+          onScroll={(e) => {
+            const x = e.currentTarget.scrollLeft > 0;
+            if (x !== scrolledX) setScrolledX(x);
+          }}
+        >
           <table
             className="gross-table"
             data-testid="gross-table"
