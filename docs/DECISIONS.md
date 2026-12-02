@@ -101,6 +101,8 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 
 **Weekly archive**
 
+- **Since 2026-12-02 the writer is off behind `GROSS_ARCHIVE_WRITE`** (see "Gross archive read into history" below): the archive is read, not written, until the owner confirms. Before it is turned on it must write the team's own template and tab names ("30-Nov - 06-Dec"); the notes below describe the writer as first built.
+
 - Target: the owner's existing spreadsheet with ~2 years of Gross (`SHEET_GROSS_ARCHIVE_ID`, optional; archive is off without it). A service account cannot create new spreadsheet files on a plain Google account (no Drive storage), so the board adds a **tab** per week instead.
 - Tab name: `MM.DD.YYYY - MM.DD.YYYY` (Monday - Sunday, US order), inserted as the first tab. Same layout as the board's Gross tab (driver, truck, Mon-Sun amount / miles or day status / load, total, plan reach, statistics).
 - The board never changes a tab it did not create. If a tab with that name already exists the first time, the board writes to `<name> (board)` instead.
@@ -114,7 +116,7 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - Trucks counted: every truck on the board now (not UPCOMING) plus any truck with Gross in the period. A truck with no Gross counts as below plan.
 - Fleet tiles: Moving = status group READY or ROLLING (same as the Active counter); Truck issue = TRUCK ISSUE (repair); Rest = group REST; Drivers = active drivers assigned to trucks on the board.
 - Top 5 lists show trucks with Gross > 0; "below plan" lists the 5 furthest below.
-- History before the board started is not in the board's database; it stays in the history spreadsheet. Importing it needs that file's exact layout (not done).
+- History before the board started comes from the Gross archive spreadsheet, read into the board since 2026-12-02 (see below). The dashboard does not use it yet.
 
 **Other**
 
@@ -156,3 +158,11 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - **Group titles read like the sheet (owner's request).** In the board's sheet view, on Gross and on Drivers a dispatcher group is titled as the Board sheet titles it: Main Disp, Main Upd, Afterhours (teams joined with /), centered; a title stays centered on screen while its grid scrolls sideways. No truck counts (the sheet has none); a lock marks a group the user cannot edit.
 - **Drivers page shows the sheet's columns (owner's request):** Driver (a team's names joined with & as the sheet writes them), Unit (no #), EQ, Phone Number (the truck's first phone, as on the board). Internal truck ids are not shown. Each driver's controls stay on the right; for a team they carry the driver's name.
 - **Plan reach on Gross (owner's request)** is week total minus the weekly plan for every truck: -$8,000 until gross is entered, then rising (+$1,500 once the week passes the plan), on the page and in the Gross tab, as the original sheet does. The page computes it from the entries on screen, so it moves as soon as an amount is saved.
+
+## Gross archive read into history (owner's request, 2026-12-02)
+
+- **The dispatch team's archive spreadsheet** ("Gross archive Joshua Meuzelaar LLC", `SHEET_GROSS_ARCHIVE_ID`, a tab per week named like "23-Nov - 29-Nov") is read into the board every 15 minutes, read-only. The board keeps a copy in SQLite (`archive_weeks`, `archive_entries`), replaced at each read; a failed read keeps the last copy. Admin → Metrics shows how many weeks were read and when.
+- **The team's template:** a group starts with a row holding only its name ("Magnus", "Bob & George"); each driver takes three rows (name, truck # and the day amounts; miles or a day status; loads). Empty driver slots, the "C@lc" group summaries and the totals at the bottom are skipped. Tab names carry no year: it is the year in which the first day is a Monday. Each week's plan is read from the tab (Total minus Plan Reach): $7,000 until May 2026, $8,000 since June.
+- **Days count as typed.** In 12 of the 60 weeks (read on 2026-12-02) the sheet's own totals differ from its day amounts, because of errors in the sheet: an amount typed as text that `SUM` skips (CEDRICK PATTERSON, 06-Oct-2025: $6,950 entered, Total $4,750), a Total formula pointing at another row (CHISENALL LLOYD, 15-Jun-2026: `=SUM(D117:K117)` on row 126), the bottom "Daily gross" formula missing a driver (POLYNICE ULRICK, 06-Oct-2025; RENALDO CARTER, 12-Oct-2026) or adding other cells. History follows the day amounts.
+- **Gross history:** for every week the archive has, the archive is the record and the board's own entries of that week are left out, so nothing counts twice. Later weeks are the board's. An archive day's group is mapped to a board dispatcher by name ("Bob & George" is BOB/GEORGE), its unit to a board truck only when exactly one truck has that number; otherwise it stays its own unit. Archive days are marked "Archive"; other text of the day ("load canceled", "new driver") is shown as a note. "Summarize by: Driver" groups by the driver's name across trucks and weeks; "Truck" by truck. "Whole archive" sets the range from the archive's first week.
+- **Writing is a separate switch:** `GROSS_ARCHIVE_WRITE=1` would let the board write a tab per finished week. It is off: the owner reviews the read data first, and the writer must first be changed to the team's template and tab names.

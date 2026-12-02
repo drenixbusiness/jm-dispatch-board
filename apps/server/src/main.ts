@@ -96,6 +96,7 @@ async function main(): Promise<void> {
       users: cfg.SHEET_USERS_ID,
       logs: cfg.SHEET_LOGS_ID,
       archive: cfg.SHEET_GROSS_ARCHIVE_ID,
+      archiveWrite: cfg.GROSS_ARCHIVE_WRITE,
     },
     log,
     emails: { owner: cfg.ADMIN_EMAIL, service: serviceEmail },

@@ -147,12 +147,16 @@ export function MetricsTab() {
         <Tile label="Database" value={`${m.db.size_mb} MB`} sub={`${m.db.gross_rows} gross rows`} />
         <Tile
           label="Gross archive"
-          value={m.archive.enabled ? (m.archive.last_week ?? 'waiting') : 'off'}
-          tone={m.archive.enabled ? 'ok' : 'warn'}
+          value={m.archive.reading ? `${m.archive.weeks} weeks read` : 'off'}
+          tone={m.archive.reading && m.archive.weeks > 0 ? 'ok' : 'warn'}
           sub={
-            m.archive.enabled
-              ? `last ${stamp(m.archive.last_at)}`
-              : 'SHEET_GROSS_ARCHIVE_ID not set'
+            !m.archive.reading
+              ? 'SHEET_GROSS_ARCHIVE_ID not set'
+              : `read ${stamp(m.archive.read_at)} · weekly tabs ${
+                  m.archive.enabled
+                    ? `written, last ${m.archive.last_week ?? 'waiting'}`
+                    : 'not written yet'
+                }`
           }
         />
       </div>

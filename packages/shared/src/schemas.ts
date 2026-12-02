@@ -104,7 +104,7 @@ export const grossHistoryQuerySchema = z
     dispatcher_id: z.string().max(20).optional(),
     truck_id: z.string().max(20).optional(),
     q: z.string().max(60).optional(),
-    group_by: z.enum(['day', 'week', 'month', 'truck', 'dispatcher']).default('week'),
+    group_by: z.enum(['day', 'week', 'month', 'driver', 'truck', 'dispatcher']).default('week'),
   })
   .strict();
 export type GrossHistoryQuery = z.infer<typeof grossHistoryQuerySchema>;

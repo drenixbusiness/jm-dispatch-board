@@ -272,6 +272,10 @@ export interface DashboardResponse {
 export interface GrossHistoryEntry extends GrossDaily {
   unit: string;
   dispatcher: string;
+  /** "archive": a day read from the Gross archive spreadsheet (read-only there). */
+  source?: 'archive';
+  /** Other text the archive has for that day ("load canceled", "new driver"). */
+  note?: string;
 }
 
 export interface GrossHistoryGroup {
@@ -289,8 +293,15 @@ export interface GrossHistoryGroup {
 export interface GrossHistoryResponse {
   from: string;
   to: string;
-  group_by: 'day' | 'week' | 'month' | 'truck' | 'dispatcher';
+  group_by: 'day' | 'week' | 'month' | 'driver' | 'truck' | 'dispatcher';
   groups: GrossHistoryGroup[];
+  /** The weeks read from the Gross archive (for those weeks the archive is the record). */
+  archive: {
+    weeks: number;
+    first: string | null;
+    last: string | null;
+    read_at: string | null;
+  } | null;
   entries: GrossHistoryEntry[];
   /** True when entries were cut at the limit (groups and totals are still complete). */
   truncated: boolean;
@@ -341,5 +352,16 @@ export interface MetricsResponse {
     budget_limit: number;
   };
   db: { size_mb: number; gross_rows: number; events_pending: number };
-  archive: { enabled: boolean; last_week: string | null; last_at: string | null };
+  archive: {
+    /** Weekly tabs are written into the archive (GROSS_ARCHIVE_WRITE). */
+    enabled: boolean;
+    last_week: string | null;
+    last_at: string | null;
+    /** The archive is read into Gross history. */
+    reading: boolean;
+    weeks: number;
+    first_week: string | null;
+    last_read_week: string | null;
+    read_at: string | null;
+  };
 }

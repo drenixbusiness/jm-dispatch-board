@@ -93,7 +93,18 @@ export function GrossHistoryPage() {
   const download = () => {
     if (!q.data) return;
     const rows: (string | number | null)[][] = [
-      ['Date', 'Driver', 'Unit', 'Dispatcher', 'Amount', 'Miles', 'Day status', 'Load'],
+      [
+        'Date',
+        'Driver',
+        'Unit',
+        'Dispatcher',
+        'Amount',
+        'Miles',
+        'Day status',
+        'Load',
+        'Note',
+        'Source',
+      ],
       ...q.data.entries.map((e) => [
         e.work_day,
         e.driver,
@@ -103,6 +114,8 @@ export function GrossHistoryPage() {
         e.miles,
         e.day_status,
         e.load_ref,
+        e.note ?? '',
+        e.source === 'archive' ? 'Gross archive' : 'Board',
       ]),
     ];
     const url = URL.createObjectURL(new Blob([csv(rows)], { type: 'text/csv' }));
@@ -120,7 +133,7 @@ export function GrossHistoryPage() {
     <>
       <TopBar
         title="Gross history"
-        subtitle={`${formatDayUS(from)} – ${formatDayUS(to)} · every day of Gross entered on the board`}
+        subtitle={`${formatDayUS(from)} – ${formatDayUS(to)} · Gross entered on the board and the weeks of the Gross archive`}
       >
         <button className="btn btn-sm" onClick={download} disabled={!q.data}>
           <Download size={13} /> Download CSV
@@ -236,7 +249,8 @@ export function GrossHistoryPage() {
                   { value: 'day', label: 'Day' },
                   { value: 'week', label: 'Week' },
                   { value: 'month', label: 'Month' },
-                  { value: 'truck', label: 'Driver' },
+                  { value: 'driver', label: 'Driver' },
+                  { value: 'truck', label: 'Truck' },
                   { value: 'dispatcher', label: 'Dispatcher' },
                 ]}
               />
@@ -276,11 +290,13 @@ export function GrossHistoryPage() {
                   <thead>
                     <tr>
                       <th>
-                        {groupBy === 'truck'
+                        {groupBy === 'driver'
                           ? 'Driver'
-                          : groupBy === 'dispatcher'
-                            ? 'Dispatcher'
-                            : 'Period'}
+                          : groupBy === 'truck'
+                            ? 'Truck'
+                            : groupBy === 'dispatcher'
+                              ? 'Dispatcher'
+                              : 'Period'}
                       </th>
                       <th className="text-right">Gross</th>
                       <th className="text-right">Miles</th>
@@ -330,9 +346,17 @@ export function GrossHistoryPage() {
                   </thead>
                   <tbody>
                     {q.data.entries.map((e) => (
-                      <tr key={`${e.work_day}|${e.truck_id}`}>
+                      <tr key={`${e.work_day}|${e.truck_id}|${e.driver}`}>
                         <td className="whitespace-nowrap tabular-nums">
                           {formatDayUS(e.work_day)}
+                          {e.source === 'archive' && (
+                            <span
+                              className="ml-1.5 rounded-full border border-line px-1.5 py-[1px] text-[10px] text-muted"
+                              title="From the Gross archive spreadsheet"
+                            >
+                              Archive
+                            </span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap">{titleCase(e.driver)}</td>
                         <td className="mono">{e.unit}</td>
@@ -343,6 +367,12 @@ export function GrossHistoryPage() {
                         <td className="text-right tabular-nums">{e.miles ?? ''}</td>
                         <td className="whitespace-nowrap text-[11.5px] text-text-2">
                           {e.day_status ? titleCase(e.day_status.replace('_', ' ')) : ''}
+                          {e.note && (
+                            <span className="text-muted">
+                              {e.day_status ? ' · ' : ''}
+                              {e.note}
+                            </span>
+                          )}
                         </td>
                         <td className="mono">{e.load_ref}</td>
                       </tr>
@@ -364,10 +394,26 @@ export function GrossHistoryPage() {
                 )}
               </div>
             </div>
-            <p className="px-1 text-[11.5px] text-muted">
-              History holds every week entered on the board. Weeks from before the board are in the
-              history spreadsheet.
-            </p>
+            {q.data.archive ? (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11.5px] text-muted">
+                <span>
+                  {q.data.archive.weeks} weeks ({formatDayUS(q.data.archive.first ?? from)} –{' '}
+                  {formatDayUS(addDays(q.data.archive.last ?? to, 6))}) come from the Gross archive
+                  spreadsheet, read again every 15 minutes; for those weeks the archive is the
+                  record. Later weeks are the board's.
+                </span>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => set({ from: q.data?.archive?.first ?? from, to: today })}
+                >
+                  Whole archive
+                </button>
+              </p>
+            ) : (
+              <p className="px-1 text-[11.5px] text-muted">
+                History holds every week entered on the board.
+              </p>
+            )}
           </div>
         )}
       </div>

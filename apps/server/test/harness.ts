@@ -22,6 +22,8 @@ export const IDS = {
   users: 'users-sheet-0001',
   logs: 'logs-sheet-00001',
   archive: 'archive-sheet-001',
+  /** The weekly archive writer is tested here; in production it is off until turned on. */
+  archiveWrite: true,
 };
 
 /** 10 trucks: D1 x4, D2 x3, D3 x1, 2 upcoming. */
@@ -121,7 +123,7 @@ export function makeEngine(
 export async function makeHarness(
   opts: { dbFile?: string; budgetMax?: number } = {},
 ): Promise<Harness> {
-  const fake = new FakeSheets(Object.values(IDS));
+  const fake = new FakeSheets(Object.values(IDS).filter((v) => typeof v === 'string'));
   await seedFake(fake);
   fake.calls = [];
   const clock = { now: Date.parse('2026-11-06T15:00:00Z') };

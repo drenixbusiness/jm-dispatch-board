@@ -16,11 +16,16 @@ const envSchema = z.object({
   SHEET_BOARD_ID: z.string().min(10),
   SHEET_USERS_ID: z.string().min(10),
   SHEET_LOGS_ID: z.string().min(10),
-  /** The existing spreadsheet with all past Gross weeks; one new tab per week. Optional. */
+  /** The dispatch team's spreadsheet with all past Gross weeks (read into Gross history). */
   SHEET_GROSS_ARCHIVE_ID: z
     .string()
     .optional()
     .transform((v) => (v && v.trim().length >= 10 ? v.trim() : undefined)),
+  /** "1": also write a tab per finished week into that spreadsheet. Off until the owner says so. */
+  GROSS_ARCHIVE_WRITE: z
+    .string()
+    .optional()
+    .transform((v) => v === '1' || v?.trim().toLowerCase() === 'true'),
   ADMIN_EMAIL: z.email(),
   SESSION_COOKIE_NAME: z
     .string()
@@ -77,7 +82,8 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
     SHEET_LOGS_ID: mask(cfg.SHEET_LOGS_ID),
     SHEET_GROSS_ARCHIVE_ID: cfg.SHEET_GROSS_ARCHIVE_ID
       ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
-      : 'not set (weekly archive off)',
+      : 'not set (Gross archive not read)',
+    GROSS_ARCHIVE_WRITE: cfg.GROSS_ARCHIVE_WRITE ? 'on (a tab per finished week)' : 'off',
     ADMIN_EMAIL: cfg.ADMIN_EMAIL ? 'set' : 'missing',
     SESSION_COOKIE_NAME: cfg.SESSION_COOKIE_NAME,
   };

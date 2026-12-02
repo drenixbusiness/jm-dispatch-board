@@ -115,6 +115,29 @@ const MIGRATIONS: string[] = [
     dirty INTEGER NOT NULL DEFAULT 1
   );
   `,
+  // 3: the weeks read from the Gross archive spreadsheet (a read-only copy, replaced at each read).
+  `
+  CREATE TABLE archive_weeks (
+    week TEXT PRIMARY KEY,
+    tab TEXT NOT NULL,
+    plan REAL NOT NULL,
+    drivers INTEGER NOT NULL,
+    amount REAL NOT NULL
+  );
+  CREATE TABLE archive_entries (
+    week TEXT NOT NULL,
+    work_day TEXT NOT NULL,
+    grp TEXT NOT NULL,
+    driver TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    amount REAL,
+    miles REAL,
+    day_status TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    load_ref TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX archive_entries_day ON archive_entries(work_day);
+  `,
 ];
 
 export function openDb(file: string): DB {

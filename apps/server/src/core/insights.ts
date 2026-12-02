@@ -19,6 +19,7 @@ import {
   STATUSES,
   UPCOMING,
   type DashboardResponse,
+  type DayStatus,
   type DriverGross,
   type GrossDaily,
   type GrossHistoryEntry,
@@ -27,7 +28,7 @@ import {
   type GrossHistoryResponse,
   type PlanSummary,
 } from '@jm/shared';
-import type { DB } from '../db.js';
+import { getMeta, type DB } from '../db.js';
 import { BoardState } from './state.js';
 
 const MONTHS = [
@@ -79,6 +80,77 @@ export class Insights {
             )
             .all(from, to)
     ) as GrossDaily[];
+  }
+
+  /**
+   * Days read from the Gross archive spreadsheet in [from, to] as history entries, and every
+   * week the archive has. For those weeks the archive is the record: the board's own entries of
+   * those weeks are left out, so nothing is counted twice.
+   */
+  private archiveDays(
+    from: string,
+    to: string,
+  ): { weeks: Set<string>; rows: GrossHistoryEntry[]; info: GrossHistoryResponse['archive'] } {
+    const list = this.db.prepare('SELECT week FROM archive_weeks ORDER BY week').all() as {
+      week: string;
+    }[];
+    const weeks = new Set(list.map((w) => w.week));
+    if (weeks.size === 0) return { weeks, rows: [], info: null };
+    const info = {
+      weeks: weeks.size,
+      first: list[0]?.week ?? null,
+      last: list[list.length - 1]?.week ?? null,
+      read_at: getMeta(this.db, 'archive_read_at'),
+    };
+    const letters = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const unitKey = (u: string) => u.replace(/^#s*/, '').trim().toLowerCase();
+    // A unit stands for a board truck only when no other truck has the same number.
+    const byUnit = new Map<string, string | null>();
+    for (const t of this.state.ref.trucks) {
+      const k = unitKey(t.unit);
+      byUnit.set(k, byUnit.has(k) ? null : t.truck_id);
+    }
+    // "Bob & George" is the board's BOB/GEORGE.
+    const byGroup = new Map<string, string>();
+    for (const d of this.state.ref.dispatchers) {
+      byGroup.set(letters(d.name), d.dispatcher_id);
+      byGroup.set(letters(d.label || d.name), d.dispatcher_id);
+    }
+    const raw = this.db
+      .prepare(
+        'SELECT * FROM archive_entries WHERE work_day >= ? AND work_day <= ? ORDER BY work_day, grp, driver',
+      )
+      .all(from, to) as {
+      work_day: string;
+      grp: string;
+      driver: string;
+      unit: string;
+      amount: number | null;
+      miles: number | null;
+      day_status: DayStatus | null;
+      note: string;
+      load_ref: string;
+    }[];
+    const rows = raw.map((a): GrossHistoryEntry => {
+      const dispatcher_id = byGroup.get(letters(a.grp)) ?? null;
+      return {
+        work_day: a.work_day,
+        truck_id: byUnit.get(unitKey(a.unit)) ?? `archive:${a.unit || a.driver}`,
+        amount: a.amount,
+        miles: a.miles === null ? null : Math.round(a.miles),
+        day_status: a.day_status,
+        load_ref: a.load_ref,
+        updated_by: 'archive',
+        updated_at: '',
+        dispatcher_id,
+        driver: a.driver,
+        unit: a.unit,
+        dispatcher: dispatcher_id ? this.dispatcherName(dispatcher_id) : a.grp,
+        source: 'archive',
+        ...(a.note ? { note: a.note } : {}),
+      };
+    });
+    return { weeks, rows, info };
   }
 
   private dispatcherName(id: string | null): string {
@@ -241,7 +313,10 @@ export class Insights {
   history(q: GrossHistoryQuery, limit = 2000): GrossHistoryResponse {
     const needle = q.q?.trim().toLowerCase() ?? '';
     const trucks = new Map(this.state.ref.trucks.map((t) => [t.truck_id, t]));
-    const all = this.range(q.from, q.to, q.truck_id);
+    const archive = this.archiveDays(q.from, q.to);
+    const all = this.range(q.from, q.to, q.truck_id).filter(
+      (e) => !archive.weeks.has(mondayOf(e.work_day)),
+    );
     const rows: GrossHistoryEntry[] = [];
     for (const e of all) {
       const group = e.dispatcher_id ?? this.state.grossGroupOf(e.truck_id);
@@ -264,6 +339,16 @@ export class Insights {
         dispatcher: this.dispatcherName(group),
       });
     }
+    for (const a of archive.rows) {
+      if (q.truck_id && a.truck_id !== q.truck_id) continue;
+      if (q.dispatcher_id && a.dispatcher_id !== q.dispatcher_id) continue;
+      if (
+        needle &&
+        ![a.driver, a.unit, a.load_ref, a.note ?? ''].some((v) => v.toLowerCase().includes(needle))
+      )
+        continue;
+      rows.push(a);
+    }
 
     const keyOf = (
       e: GrossHistoryEntry,
@@ -285,10 +370,20 @@ export class Insights {
             to: monthEnd(`${k}-01`),
           };
         }
+        case 'driver': {
+          // The same driver across trucks and weeks (names as written, spacing and case aside).
+          const name = e.driver.replace(/s+/g, ' ').trim();
+          return {
+            key: name.toUpperCase() || e.truck_id,
+            label: name || e.unit,
+            from: q.from,
+            to: q.to,
+          };
+        }
         case 'truck':
           return {
             key: e.truck_id,
-            label: `${e.driver || e.truck_id}${e.unit ? ` (#${e.unit})` : ''}`,
+            label: `${e.driver || e.truck_id}${e.unit ? ` (Unit ${e.unit})` : ''}`,
             from: q.from,
             to: q.to,
           };
@@ -320,20 +415,24 @@ export class Insights {
     const sortedGroups = [...groups.values()]
       .map(({ truckSet, ...g }) => ({ ...g, amount: round2(g.amount), trucks: truckSet.size }))
       .sort((a, b) =>
-        q.group_by === 'truck' || q.group_by === 'dispatcher'
+        q.group_by === 'driver' || q.group_by === 'truck' || q.group_by === 'dispatcher'
           ? b.amount - a.amount
           : b.key.localeCompare(a.key),
       );
     const amount = round2(rows.reduce((s, e) => s + (e.amount ?? 0), 0));
     const miles = rows.reduce((s, e) => s + (e.miles ?? 0), 0);
     const sorted = rows.sort(
-      (a, b) => b.work_day.localeCompare(a.work_day) || a.truck_id.localeCompare(b.truck_id),
+      (a, b) =>
+        b.work_day.localeCompare(a.work_day) ||
+        a.truck_id.localeCompare(b.truck_id) ||
+        a.driver.localeCompare(b.driver),
     );
     return {
       from: q.from,
       to: q.to,
       group_by: q.group_by,
       groups: sortedGroups,
+      archive: archive.info,
       entries: sorted.slice(0, limit),
       truncated: sorted.length > limit,
       totals: {

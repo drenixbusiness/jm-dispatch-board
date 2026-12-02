@@ -106,8 +106,10 @@ export interface SheetIds {
   board: string;
   users: string;
   logs: string;
-  /** Gross history spreadsheet (weekly archive tabs). Undefined: archive off. */
+  /** The Gross archive spreadsheet (a tab per week), read into Gross history. Undefined: off. */
   archive?: string;
+  /** Also write a tab per finished week there (GROSS_ARCHIVE_WRITE). Off by default. */
+  archiveWrite?: boolean;
 }
 
 export interface SyncDeps {

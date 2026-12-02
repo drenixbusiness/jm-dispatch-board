@@ -29,6 +29,8 @@ import { getMeta, setMeta } from '../db.js';
 import { BoardState } from '../core/state.js';
 import type { CellValue, Schema$CellData, Schema$Request } from '../sheets/client.js';
 import { withTimeout } from '../sheets/client.js';
+import { archiveWeekOf, parseArchiveTab, type ArchiveWeek } from './archive-read.js';
+
 import {
   eventsArchiveName,
   HEADERS,
@@ -47,6 +49,22 @@ import {
   type GridCell,
 } from '../sheets/today-style.js';
 import type { SyncEngine } from './engine.js';
+
+/** How often the Gross archive spreadsheet is read again. */
+const ARCHIVE_READ_EVERY_MS = 15 * 60_000;
+
+export interface ArchiveStatus {
+  /** Weekly tabs are written (GROSS_ARCHIVE_WRITE). */
+  enabled: boolean;
+  last_week: string | null;
+  last_at: string | null;
+  /** The archive is read into Gross history (SHEET_GROSS_ARCHIVE_ID set). */
+  reading: boolean;
+  weeks: number;
+  first_week: string | null;
+  last_read_week: string | null;
+  read_at: string | null;
+}
 
 const LATE_AFTER_MS = 5 * 60_000;
 
@@ -592,7 +610,8 @@ export class DailyJobs {
     entriesFor: (from: string, to: string) => GrossDaily[],
   ): Promise<string | null> {
     const archiveId = this.engine.ids.archive;
-    if (!archiveId || !this.engine.writerEnabled()) return null;
+    // Reading the archive needs only its id; writing weekly tabs is a separate, explicit switch.
+    if (!archiveId || !this.engine.ids.archiveWrite || !this.engine.writerEnabled()) return null;
     const thisMonday = mondayOf(businessDay(this.now()));
     let since = getMeta(this.db, 'archive_since');
     if (since === null) {
@@ -687,17 +706,125 @@ export class DailyJobs {
     return job.week;
   }
 
-  archiveStatus(): { enabled: boolean; last_week: string | null; last_at: string | null } {
+  archiveStatus(): ArchiveStatus {
     const r = this.db
       .prepare(
         'SELECT week, archived_at FROM gross_archive WHERE archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT 1',
       )
       .get() as { week: string; archived_at: string } | undefined;
+    const read = this.db
+      .prepare('SELECT COUNT(*) AS n, MIN(week) AS first, MAX(week) AS last FROM archive_weeks')
+      .get() as { n: number; first: string | null; last: string | null };
     return {
-      enabled: !!this.engine.ids.archive,
+      enabled: !!(this.engine.ids.archive && this.engine.ids.archiveWrite),
       last_week: r?.week ?? null,
       last_at: r?.archived_at ?? null,
+      reading: !!this.engine.ids.archive,
+      weeks: read.n,
+      first_week: read.first,
+      last_read_week: read.last,
+      read_at: getMeta(this.db, 'archive_read_at'),
     };
+  }
+
+  // ---------------------------------------------------------------- Gross archive (read)
+
+  /**
+   * Copy the weeks of the Gross archive spreadsheet into the database (read-only: that file is
+   * never written here), at most every 15 minutes. Gross history shows them. A failed read keeps
+   * the last copy and is tried again after the interval.
+   */
+  async readArchiveIfDue(force = false): Promise<number | null> {
+    const id = this.engine.ids.archive;
+    if (!id) return null;
+    const last = getMeta(this.db, 'archive_read_at');
+    if (!force && last && this.now().getTime() - Date.parse(last) < ARCHIVE_READ_EVERY_MS)
+      return null;
+    setMeta(this.db, 'archive_read_at', this.now().toISOString());
+    const client = this.engine.client;
+    try {
+      const today = businessDay(this.now());
+      const meta = await withTimeout(
+        client.spreadsheets.get({ spreadsheetId: id, fields: 'sheets.properties.title' }),
+        30_000,
+        'archive tabs',
+      );
+      const titles = (meta.data.sheets ?? [])
+        .map((x) => x.properties?.title ?? '')
+        .filter((t) => archiveWeekOf(t, today) !== null);
+      const res = titles.length
+        ? await withTimeout(
+            client.spreadsheets.values.batchGet({
+              spreadsheetId: id,
+              ranges: titles.map((t) => `${q(t)}!A1:N600`),
+              valueRenderOption: 'FORMATTED_VALUE',
+            }),
+            60_000,
+            'archive read',
+          )
+        : { data: { valueRanges: [] } };
+      // Two tabs of the same week (a copy, say): the first one in the file counts.
+      const weeks = new Map<string, ArchiveWeek>();
+      titles.forEach((t, i) => {
+        const w = parseArchiveTab(
+          t,
+          (res.data.valueRanges?.[i]?.values ?? []) as unknown[][],
+          today,
+        );
+        if (w && !weeks.has(w.week)) weeks.set(w.week, w);
+      });
+      const insWeek = this.db.prepare(
+        'INSERT INTO archive_weeks(week, tab, plan, drivers, amount) VALUES(?,?,?,?,?)',
+      );
+      const insEntry = this.db.prepare(
+        `INSERT INTO archive_entries(week, work_day, grp, driver, unit, amount, miles, day_status, note, load_ref)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      );
+      let entries = 0;
+      let amount = 0;
+      this.db.transaction(() => {
+        this.db.prepare('DELETE FROM archive_entries').run();
+        this.db.prepare('DELETE FROM archive_weeks').run();
+        for (const w of weeks.values()) {
+          insWeek.run(w.week, w.tab, w.plan, w.drivers, w.amount);
+          for (const e of w.entries) {
+            insEntry.run(
+              e.week,
+              e.work_day,
+              e.group,
+              e.driver,
+              e.unit,
+              e.amount,
+              e.miles,
+              e.day_status,
+              e.note,
+              e.load_ref,
+            );
+            entries++;
+            amount += e.amount ?? 0;
+          }
+        }
+      })();
+      // Logged when the content changes, not at every read.
+      const sig = `${weeks.size}|${entries}|${Math.round(amount * 100)}`;
+      if (getMeta(this.db, 'archive_read_sig') !== sig) {
+        setMeta(this.db, 'archive_read_sig', sig);
+        this.engine.log.info(
+          'gross.archive.read',
+          `Gross arxividan ${weeks.size} hafta o'qildi (${entries} ta kunlik yozuv). Gross history'da ko'rinadi.`,
+          { upload: true },
+        );
+      }
+      return weeks.size;
+    } catch (err) {
+      this.engine.log.warn(
+        'SYNC-003',
+        'gross.archive.read',
+        "Gross arxivini o'qib bo'lmadi: oldingi nusxa ko'rsatiladi, keyinroq qayta uriniladi.",
+        { detail: err },
+      );
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------- logs uploader

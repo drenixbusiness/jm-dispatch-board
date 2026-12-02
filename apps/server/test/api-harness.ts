@@ -49,7 +49,7 @@ export interface Api {
 }
 
 export async function makeApi(): Promise<Api> {
-  const fake = new FakeSheets(Object.values(IDS));
+  const fake = new FakeSheets(Object.values(IDS).filter((v) => typeof v === 'string'));
   await seedFake(fake);
   cachedHash ??= await hashPassword(PW);
   const now = new Date().toISOString();

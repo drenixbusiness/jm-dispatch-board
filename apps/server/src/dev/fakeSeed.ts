@@ -36,6 +36,104 @@ const CITIES = [
   'Joliet, IL',
 ];
 
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const usd = (n: number) =>
+  `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+
+/**
+ * A weekly tab as the dispatch team writes it ("23-Nov - 29-Nov"): groups, three rows per driver
+ * (amounts, miles or a status, loads), an empty slot, a group summary and the totals.
+ */
+function archiveSample(monday: string, seed: number): { title: string; grid: CellValue[][] } {
+  const day = (i: number) => addDays(monday, i);
+  const short = (d: string) =>
+    `${d.slice(8)}-${(MONTHS[Number(d.slice(5, 7)) - 1] ?? '').slice(0, 3)}`;
+  const grid: CellValue[][] = [
+    ['', 'See Gross Archive'],
+    [
+      '',
+      'Driver Name',
+      'Truck #',
+      ...[0, 1, 2, 3, 4, 5, 6].map(
+        (i) => `${Number(day(i).slice(8))} ${MONTHS[Number(day(i).slice(5, 7)) - 1]}`,
+      ),
+      '',
+      'Total',
+      'Plan Reach',
+    ],
+    ['', 'Joshua Meuzelaar LLC'],
+  ];
+  // Board drivers (same names and units as the seed) and one who has left since.
+  const groups: [string, [string, string][]][] = [
+    [
+      'Magnus',
+      [
+        ['Driver 1', '01'],
+        ['Driver 8', '1212'],
+        ['Driver 15', '#114'],
+      ],
+    ],
+    [
+      'Bob & George',
+      [
+        ['Driver 11', '110'],
+        ['FORMER DRIVER', '#777'],
+      ],
+    ],
+  ];
+  let all = 0;
+  for (const [g, list] of groups) {
+    grid.push(['', g]);
+    for (const [k, [name, unit]] of list.entries()) {
+      const amounts = [0, 1, 2, 3, 4, 5, 6].map((i) =>
+        (seed + k + i) % 3 === 0 ? 0 : 900 + ((seed * 7 + k * 13 + i * 31) % 12) * 150,
+      );
+      const total = amounts.reduce((s, a) => s + a, 0);
+      all += total;
+      grid.push([
+        '',
+        name,
+        unit,
+        ...amounts.map((a) => (a ? usd(a) : '')),
+        'FALSE',
+        usd(total),
+        usd(total - 8000),
+      ]);
+      grid.push([
+        '',
+        '',
+        '',
+        ...amounts.map((a, i) =>
+          a
+            ? `${Math.round(a / 2.6)}.00`
+            : i === 6
+              ? 'new driver'
+              : (['home', 'enroute', 'Shop'][i % 3] ?? ''),
+        ),
+      ]);
+      grid.push(['', '', '', ...amounts.map((a, i) => (a ? `L${seed}${k}${i}` : ''))]);
+    }
+    grid.push(['', '', '', '', '', '', '', '', '', '', 'FALSE', '$0.00', '-$8,000.00']); // empty slot
+    grid.push(['', ''], ['', '']);
+    grid.push(['', 'C@lc', String(list.length)]);
+  }
+  grid.push(['', 'Total drivers', 'Daily gross ', usd(all)]);
+  return { title: `${short(monday)} - ${short(day(6))}`, grid };
+}
+
 export async function createSeededFake(
   cfg: Pick<
     Config,
@@ -186,6 +284,20 @@ export async function createSeededFake(
       spreadsheetId: cfg.SHEET_GROSS_ARCHIVE_ID,
       requestBody: { requests: [{ addSheet: { properties: { title: '2024-2026 (old)' } } }] },
     });
+    // Two weeks in the dispatch team's template, before the board's own weeks (read into history).
+    const thisMonday = mondayOf(businessDay(opts2.now ?? new Date()));
+    for (const back of [weeks + 2, weeks + 1]) {
+      const monday = addDays(thisMonday, -7 * back);
+      const { title, grid } = archiveSample(monday, back);
+      await fake.spreadsheets.batchUpdate({
+        spreadsheetId: cfg.SHEET_GROSS_ARCHIVE_ID,
+        requestBody: { requests: [{ addSheet: { properties: { title } } }] },
+      });
+      await fake.spreadsheets.values.batchUpdate({
+        spreadsheetId: cfg.SHEET_GROSS_ARCHIVE_ID,
+        requestBody: { valueInputOption: 'RAW', data: [{ range: `'${title}'!A1`, values: grid }] },
+      });
+    }
   }
   fake.calls = [];
   return fake;

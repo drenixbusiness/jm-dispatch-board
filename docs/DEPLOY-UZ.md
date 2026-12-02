@@ -168,6 +168,36 @@ Today hali eski ko'rinishda bo'lsa, `setup-sheets` hech narsani o'zgartirmaydi v
 daqiqa kutib, qayta ishga tushiring. Orqaga qaytarilsa (`rollback.sh`), eski versiya jadvalni eski
 ko'rinishda qayta yozadi; yangi versiya qayta o'rnatilganda u yana o'zi yangi ko'rinishga o'tkazadi.
 
+### Gross arxivini ulash (02.12.2026)
+
+Board Gross arxivini ("Gross archive Joshua Meuzelaar LLC") har 15 daqiqada **faqat o'qiydi** va
+Gross history'da ko'rsatadi. Arxivga hech narsa yozmaydi: haftalik tab yozish alohida kalit bilan
+(`GROSS_ARCHIVE_WRITE`) yoqiladi va u hozircha o'chiq. Tartib muhim:
+
+1. Avval yangi versiyani qo'ying (yuqoridagi 2 ta buyruq). Eski versiya arxiv ID'si qo'yilsa o'zi
+   tab yoza boshlardi; yangisi esa faqat o'qiydi.
+2. Keyin serverda sozlamalar fayliga arxiv ID'sini yozing:
+
+```bash
+sudo nano /etc/jm-board/env
+```
+
+`SHEET_GROSS_ARCHIVE_ID=` qatorini shunday qiling (qator bo'lmasa, qo'shing).
+`GROSS_ARCHIVE_WRITE` qatorini **qo'shmang**:
+
+```
+SHEET_GROSS_ARCHIVE_ID=1fizu7k-1foMND6PNcul0bykhGjMAu5LhI3BNZte3Xvk
+```
+
+3. Saqlab (Ctrl+O, Enter, Ctrl+X), board'ni qayta ishga tushiring:
+
+```bash
+sudo systemctl restart jm-board
+```
+
+4. Tekshirish: Admin → Metrics'da "Gross archive: 60 weeks read"; Gross history'da "Whole archive"
+   tugmasi, "Summarize by: Driver". Logs jadvalida `gross.archive.read` yozuvi chiqadi.
+
 ### Kundalik tekshiruv
 
 | Nima           | Buyruq (serverda)                      |

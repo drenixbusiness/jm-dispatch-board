@@ -96,6 +96,7 @@ export function startBackground(ctx: AppContext): () => void {
     daily.checkDayChange();
     await daily.syncSnapshotToSheet();
     await daily.rotateEventsIfNeeded();
+    await daily.readArchiveIfDue(); // Gross archive into history, every 15 minutes (read-only)
   };
   engine.start();
 

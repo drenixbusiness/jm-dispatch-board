@@ -734,6 +734,159 @@ describe('weekly gross archive', () => {
     });
     expect(await api.ctx.engine.restoreGrossIfEmpty()).toBe(0); // once per start
   });
+
+  it('writes no weekly tab while GROSS_ARCHIVE_WRITE is off', async () => {
+    const api = await makeApi(); // Fri 2026-11-06
+    api.ctx.engine.ids.archiveWrite = false;
+    const entries = (a: string, b: string) => api.ctx.service.grossRange(a, b);
+    await api.call('PUT', '/api/gross/2026-11-04/T005', {
+      auth: await api.login('frank'),
+      body: { request_id: uuid(), amount: 4321 },
+    });
+    api.clock.now = Date.parse('2026-11-09T06:00:30Z'); // the week is over
+    expect(await api.ctx.daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(
+      api.fake.calls.filter((c) => c.type === 'write' && c.spreadsheetId === IDS.archive),
+    ).toHaveLength(0);
+    expect(api.ctx.daily.archiveStatus()).toMatchObject({ enabled: false, reading: true });
+  });
+});
+
+describe('gross archive (read)', () => {
+  it('reads the weekly tabs into history: the archive is the record of its weeks, never written', async () => {
+    const api = await makeApi(); // Fri 2026-11-06
+    const title = '26-Oct - 01-Nov';
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: {
+        requests: [
+          { addSheet: { properties: { title } } },
+          { addSheet: { properties: { title: 'Sheet2' } } },
+        ],
+      },
+    });
+    // The team's template: a group, a driver in three rows, an empty slot, a summary, totals.
+    const grid = [
+      ['', 'See Gross Archive'],
+      ['', 'Driver Name', 'Truck #', '26 October', '27 October', '28 October', '29 October'],
+      ['', 'Joshua Meuzelaar LLC'],
+      ['', 'Magnus'],
+      [
+        '',
+        ' DRIVER  FOUR ',
+        '1212',
+        '$1,500.00',
+        '',
+        '$2,000.00',
+        '',
+        '',
+        '',
+        '',
+        'FALSE',
+        '$3,500.00',
+        '-$4,500.00',
+      ],
+      ['', '', '', '600.00', 'home', '820', 'new driver'],
+      ['', '', '', 'L-1', '', 'L-2'],
+      ['', '', '', '', '', '', '', '', '', '', 'FALSE', '$0.00', '-$8,000.00'],
+      ['', '', ''],
+      ['', '', ''],
+      ['', 'C@lc', '1', '1.00'],
+      ['', 'Bob & George', '0'],
+      [
+        '',
+        'OLD DRIVER',
+        '#555',
+        '',
+        '$900.00',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'FALSE',
+        '$900.00',
+        '-$7,100.00',
+      ],
+      ['', '', '', 'no loads', '300 mil'],
+      ['', '', '', '', 'LD9'],
+      ['', 'Total drivers', 'Daily gross ', '$1,500.00'],
+    ];
+    await api.fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: { valueInputOption: 'RAW', data: [{ range: `'${title}'!A1`, values: grid }] },
+    });
+    // The board has its own entry in that week: for that week the archive is the record.
+    const admin = await api.login('admin');
+    await api.call('PUT', '/api/gross/2026-10-28/T004', {
+      auth: admin,
+      body: { request_id: uuid(), amount: 777 },
+    });
+    const archiveWrites = () =>
+      api.fake.calls.filter((c) => c.type === 'write' && c.spreadsheetId === IDS.archive).length;
+    const before = archiveWrites();
+    expect(await api.ctx.daily.readArchiveIfDue(true)).toBe(1);
+    expect(await api.ctx.daily.readArchiveIfDue()).toBeNull(); // read again after 15 minutes
+    expect(archiveWrites()).toBe(before);
+
+    const h = (
+      await api.call('GET', '/api/gross/history?from=2026-10-26&to=2026-11-01&group_by=driver', {
+        auth: admin,
+      })
+    ).body as unknown as GrossHistoryResponse;
+    expect(h.archive).toMatchObject({ weeks: 1, first: '2026-10-26', last: '2026-10-26' });
+    expect(h.groups.map((g) => [g.label, g.amount])).toEqual([
+      ['DRIVER FOUR', 3500],
+      ['OLD DRIVER', 900],
+    ]);
+    expect(h.totals.amount).toBe(4400); // the board's 777 in that week is not counted
+    const day = (driver: string, d: string) =>
+      h.entries.find((x) => x.driver === driver && x.work_day === d);
+    // Unit 1212 is one board truck (T004); "Magnus" is MAGNUS (D1).
+    expect(day('DRIVER FOUR', '2026-10-26')).toMatchObject({
+      amount: 1500,
+      miles: 600,
+      load_ref: 'L-1',
+      truck_id: 'T004',
+      dispatcher_id: 'D1',
+      source: 'archive',
+    });
+    expect(day('DRIVER FOUR', '2026-10-27')).toMatchObject({ amount: null, day_status: 'HOME' });
+    expect(day('DRIVER FOUR', '2026-10-29')).toMatchObject({ note: 'new driver' });
+    // No board truck has unit 555; "Bob & George" is BOB/GEORGE (D4).
+    expect(day('OLD DRIVER', '2026-10-26')).toMatchObject({
+      day_status: 'NO_LOAD',
+      unit: '555',
+      truck_id: 'archive:555',
+      dispatcher_id: 'D4',
+    });
+    expect(day('OLD DRIVER', '2026-10-27')).toMatchObject({
+      amount: 900,
+      miles: 300,
+      load_ref: 'LD9',
+    });
+
+    // Filters work on archive days too: dispatcher, and the text search.
+    const bob = (
+      await api.call(
+        'GET',
+        '/api/gross/history?from=2026-10-26&to=2026-11-01&group_by=week&dispatcher_id=D4',
+        { auth: admin },
+      )
+    ).body as unknown as GrossHistoryResponse;
+    expect(bob.totals.amount).toBe(900);
+    const found = (
+      await api.call('GET', '/api/gross/history?from=2026-10-26&to=2026-11-01&q=LD9', {
+        auth: admin,
+      })
+    ).body as unknown as GrossHistoryResponse;
+    expect(found.entries.map((x) => x.driver)).toEqual(['OLD DRIVER']);
+    // The week after the archive's last week is the board's own.
+    const next = (
+      await api.call('GET', '/api/gross/history?from=2026-11-02&to=2026-11-08', { auth: admin })
+    ).body as unknown as GrossHistoryResponse;
+    expect(next.entries.every((x) => x.source === undefined)).toBe(true);
+  });
 });
 
 describe('admin', () => {
