@@ -85,7 +85,7 @@ export class BoardService {
     if (perm) throw new AppError(perm);
     if (!v.ok) throw new AppError(v.code, { max: v.max, field: v.field });
     if (input.expected_version !== row.version)
-      throw new AppError('VER-001', { current: { ...row } });
+      throw new AppError('VER-001', { current: this.state.rowFor(actor, { ...row }) });
 
     const next: TruckRow = { ...row, ...v.value };
     const changed = (WORKING_FIELDS as readonly string[]).filter(

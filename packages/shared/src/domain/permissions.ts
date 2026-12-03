@@ -7,8 +7,11 @@
  * - dispatch: own group only, all working fields.
  * - update: only the groups assigned to the updater (`dispatcher_ids`), only Status, ETA, Notes.
  * - afterhours, admin, ceo: every truck, all working fields.
- * Gross: everyone sees everything; dispatch edits only own group's trucks in the current week;
- * admin and ceo edit any truck in any week; update and afterhours only look.
+ * Gross (owner, 2026-12-03): dispatch sees and edits only own group's trucks (edits in the current
+ * week); admin and ceo see and edit every truck in any week; update and afterhours do not see
+ * Gross at all. Gross history: admin and ceo only.
+ * Users: admin is the top role. A CEO manages every account except admin accounts and cannot
+ * give anyone the admin role; only an admin changes an admin account.
  * A read-only (restricted) account changes nothing.
  */
 import type { Role } from '../enums.js';
@@ -53,7 +56,8 @@ const MATRIX: Record<Action, readonly Role[]> = {
   'truck.editWorking': ALL,
   'truck.editIdentity': ADMINS,
   'truck.manage': ADMINS,
-  'gross.view': ALL,
+  // dispatch: own group only. Checked in canSeeGross.
+  'gross.view': ['dispatch', 'admin', 'ceo'],
   // dispatch: own group, current week. Checked in checkGrossEdit.
   'gross.edit': ['dispatch', 'admin', 'ceo'],
   'gross.history': ADMINS,
@@ -74,6 +78,29 @@ export function isAdmin(role: Role): boolean {
   return ADMINS.includes(role);
 }
 
+/** May this actor see the Gross of a truck in this group? Dispatch: own group only. */
+export function canSeeGross(
+  actor: Pick<Actor, 'role' | 'dispatcher_id'>,
+  truckDispatcherId: string | null,
+): boolean {
+  if (!can(actor.role, 'gross.view')) return false;
+  if (actor.role === 'dispatch')
+    return !!actor.dispatcher_id && truckDispatcherId === actor.dispatcher_id;
+  return true;
+}
+
+/** May an account with this role change (edit, reset, block, delete) an account of that role? */
+export function canManageUser(actorRole: Role, targetRole: Role): boolean {
+  if (!can(actorRole, 'users.manage')) return false;
+  return actorRole === 'admin' || targetRole !== 'admin';
+}
+
+/** Roles this actor may give to an account (a CEO cannot make admins). */
+export function assignableRoles(actorRole: Role): Role[] {
+  if (!can(actorRole, 'users.manage')) return [];
+  return ALL.filter((r) => canManageUser(actorRole, r));
+}
+
 /** Working fields of the board an updater may change. */
 export const UPDATE_FIELDS = ['status', 'eta_raw', 'notes'] as const;
 
@@ -81,6 +108,8 @@ export const UPDATE_FIELDS = ['status', 'eta_raw', 'notes'] as const;
 export function editableFields(actor: Actor): readonly string[] {
   if (actor.read_only) return [];
   if (actor.role === 'update') return UPDATE_FIELDS;
+  // The board's Total is the week's Gross: only those who see Gross change it.
+  if (!can(actor.role, 'gross.view')) return WORKING_FIELDS.filter((f) => f !== 'total');
   return WORKING_FIELDS;
 }
 

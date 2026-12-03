@@ -6,9 +6,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
+  assignableRoles,
   BUSINESS_TZ,
+  canManageUser,
   formatStamp,
-  ROLES,
   type Dispatcher,
   type PublicUser,
   type Role,
@@ -29,11 +30,11 @@ const ROLE_LABEL: Record<Role, string> = {
 };
 
 const ROLE_HELP: Record<Role, string> = {
-  dispatch: 'Edits own group on the board; enters Gross for own drivers.',
-  update: 'Updates Status, ETA and Notes of the groups chosen below.',
-  afterhours: 'Edits working fields of every truck at night.',
-  admin: 'Users, reference data, mode, metrics and logs.',
-  ceo: 'Dashboard, Gross history, drivers; everything an admin can do.',
+  dispatch: 'Edits own group on the board; sees and enters Gross for own drivers only.',
+  update: 'Updates Status, ETA and Notes of the groups chosen below; no Gross.',
+  afterhours: 'Edits working fields of every truck at night (not the Total); no Gross.',
+  admin: 'Top role: every account (CEO too), reference data, mode, metrics and logs.',
+  ceo: 'Dashboard, Gross history, drivers; manages every account except admins.',
 };
 
 export function useDispatchers() {
@@ -65,13 +66,14 @@ function UserForm({
   initial,
   submitLabel,
   dispatchers,
-  canMakeCeo,
+  roles,
   onSubmit,
 }: {
   initial: FormState;
   submitLabel: string;
   dispatchers: Dispatcher[];
-  canMakeCeo: boolean;
+  /** Roles this admin may give (a CEO cannot make admins). */
+  roles: Role[];
   onSubmit: (f: FormState) => Promise<void>;
 }) {
   const [f, setF] = useState(initial);
@@ -124,9 +126,7 @@ function UserForm({
           value={f.role}
           onChange={(v) => setF({ ...f, role: v as Role })}
           className="w-full"
-          options={ROLES.filter((r) => r !== 'ceo' || canMakeCeo || initial.role === 'ceo').map(
-            (r) => ({ value: r, label: ROLE_LABEL[r] }),
-          )}
+          options={roles.map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
         />
         <span className="mt-1 block text-[11px] text-muted">{ROLE_HELP[f.role]}</span>
       </label>
@@ -235,7 +235,8 @@ export function UsersTab() {
   const dispatchers = disp.data?.items ?? [];
   const label = (id: string | null) =>
     dispatchers.find((d) => d.dispatcher_id === id)?.label ?? id ?? '—';
-  const canMakeCeo = me.user.role === 'ceo';
+  // Admin is the top role: a CEO cannot change admin accounts or make admins.
+  const roles = assignableRoles(me.user.role);
   const list = (users.data?.items ?? []).filter((u) => {
     const s = filter.trim().toLowerCase();
     return !s || `${u.username} ${u.display_name} ${u.role}`.toLowerCase().includes(s);
@@ -271,7 +272,7 @@ export function UsersTab() {
         <tbody>
           {list.map((u) => {
             const self = u.user_id === me.user.user_id;
-            const lockedCeo = u.role === 'ceo' && !canMakeCeo;
+            const locked = !canManageUser(me.user.role, u.role);
             return (
               <tr key={u.user_id} data-user={u.username}>
                 <td className="mono">{u.username}</td>
@@ -299,7 +300,7 @@ export function UsersTab() {
                   {u.last_login_at ? formatStamp(new Date(u.last_login_at), BUSINESS_TZ) : '—'}
                 </td>
                 <td className="whitespace-nowrap text-right">
-                  {!lockedCeo && (
+                  {!locked && (
                     <>
                       <button className="btn btn-sm" onClick={() => setEditing(u)}>
                         Edit
@@ -314,7 +315,7 @@ export function UsersTab() {
                       </button>{' '}
                     </>
                   )}
-                  {!self && !lockedCeo && (
+                  {!self && !locked && (
                     <>
                       <button
                         className={`btn btn-sm ${u.active ? 'btn-danger' : ''}`}
@@ -346,7 +347,7 @@ export function UsersTab() {
             initial={EMPTY}
             submitLabel="Create user"
             dispatchers={dispatchers}
-            canMakeCeo={canMakeCeo}
+            roles={roles}
             onSubmit={async (f) => {
               const r = await api<{ user: PublicUser; temp_password: string }>(
                 'POST',
@@ -377,7 +378,7 @@ export function UsersTab() {
             }}
             submitLabel="Save changes"
             dispatchers={dispatchers}
-            canMakeCeo={canMakeCeo}
+            roles={roles}
             onSubmit={async (f) => {
               const b = toBody(f);
               // Send only what changed (the server checks each change).

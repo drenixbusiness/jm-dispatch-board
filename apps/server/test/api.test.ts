@@ -315,7 +315,7 @@ describe('gross', () => {
   ) =>
     api.call('PUT', `/api/gross/${day}/${truck}`, { auth, body: { request_id: uuid(), ...body } });
 
-  it('everyone sees all; dispatch edits own group in the current week; admin/ceo any; last write wins', async () => {
+  it('dispatch sees and edits own group (current week); updaters see no Gross; admin/ceo any; last write wins', async () => {
     const api = await makeApi(); // clock: Fri 2026-11-06, week of Mon 2026-11-02
     const body = { amount: '1,250.50', miles: 610, day_status: 'ENROUTE' };
     // T005 belongs to D2 (frank)
@@ -340,19 +340,56 @@ describe('gross', () => {
     expect(
       (await put(api, await api.login('ceo'), '2026-10-28', 'T005', { amount: 900 })).status,
     ).toBe(200);
-    // everyone can look at every group
-    for (const u of ['magnus', 'dave', 'avaz', 'viewer']) {
-      const wk = await api.call('GET', '/api/gross?week=2026-11-06', { auth: await api.login(u) });
-      expect(wk.status).toBe(200);
-      expect(wk.body.week).toBe('2026-11-02');
-      const entries = wk.body.entries as {
-        load_ref: string;
-        amount: number;
-        dispatcher_id: string;
-      }[];
-      expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({ load_ref: 'LD-ceo', amount: 1250.5, dispatcher_id: 'D2' });
+    // admin and ceo look at every group; frank (D2) at his own group only
+    type Wk = {
+      week: string;
+      entries: { load_ref: string; amount: number; dispatcher_id: string }[];
+      trucks: { dispatcher_id: string | null }[];
+      groups: { dispatcher_id: string | null }[];
+      stats: { total_gross: number };
+    };
+    const week = async (u: string) =>
+      (await api.call('GET', '/api/gross?week=2026-11-06', { auth: await api.login(u) }))
+        .body as Wk;
+    for (const u of ['admin', 'ceo', 'frank']) {
+      const wk = await week(u);
+      expect(wk.week).toBe('2026-11-02');
+      expect(wk.entries).toHaveLength(1);
+      expect(wk.entries[0]).toMatchObject({
+        load_ref: 'LD-ceo',
+        amount: 1250.5,
+        dispatcher_id: 'D2',
+      });
     }
+    const own = await week('frank');
+    expect(own.trucks.length).toBeGreaterThan(0);
+    expect(own.trucks.every((t) => t.dispatcher_id === 'D2')).toBe(true);
+    expect(own.groups.map((g) => g.dispatcher_id)).toEqual(['D2']);
+    // magnus (D1) sees none of D2's Gross: no entries, no totals
+    const other = await week('magnus');
+    expect(other.entries).toHaveLength(0);
+    expect(other.stats.total_gross).toBe(0);
+    expect(other.trucks.every((t) => t.dispatcher_id === 'D1')).toBe(true);
+    // updaters and afterhours (view-only too) see no Gross at all
+    for (const u of ['dave', 'avaz', 'viewer']) {
+      expect(
+        code(await api.call('GET', '/api/gross?week=2026-11-06', { auth: await api.login(u) })),
+      ).toBe('PERM-003');
+    }
+    // the board's Total (the week's Gross) is blanked the same way
+    expect((await patch(api, await api.login('admin'), 'T005', { total: '777' })).status).toBe(200);
+    const t005 = async (u: string) =>
+      (
+        (await api.call('GET', '/api/board', { auth: await api.login(u) })).body.trucks as {
+          truck_id: string;
+          total: number | null;
+        }[]
+      ).find((t) => t.truck_id === 'T005')?.total;
+    expect(await t005('frank')).toBe(777);
+    expect(await t005('admin')).toBe(777);
+    expect(await t005('magnus')).toBeNull();
+    expect(await t005('dave')).toBeNull();
+    expect(await t005('avaz')).toBeNull();
     await api.ctx.engine.flushOnce();
     const gd = api.fake.peek(IDS.board, "'Gross_Daily'!A2:J");
     expect(gd).toHaveLength(2);
@@ -495,7 +532,8 @@ describe('admin: users', () => {
     });
     expect((await patch(api, magnus, 'T001', { notes: 'y' })).status).toBe(200);
 
-    // guards: not yourself, only a CEO changes a CEO, the last admin stays
+    // guards: not yourself, the last admin stays; admin is the top role (it changes a CEO and
+    // makes CEOs), a CEO never touches an admin account nor makes admins
     expect(
       code(
         await api.call('PATCH', `/api/admin/users/${id('admin')}`, {
@@ -507,22 +545,56 @@ describe('admin: users', () => {
     expect(code(await api.call('DELETE', `/api/admin/users/${id('admin')}`, { auth: admin }))).toBe(
       'PERM-003',
     );
+    const ceo = await api.login('ceo');
     expect(
-      code(
+      (
         await api.call('PATCH', `/api/admin/users/${id('ceo')}`, {
           auth: admin,
-          body: { read_only: true },
-        }),
-      ),
-    ).toBe('PERM-003');
+          body: { display_name: 'Chief' },
+        })
+      ).status,
+    ).toBe(200);
+    for (const body of [{ reset_password: true }, { display_name: 'X' }, { active: false }]) {
+      expect(
+        code(await api.call('PATCH', `/api/admin/users/${id('admin')}`, { auth: ceo, body })),
+      ).toBe('PERM-003');
+    }
+    expect(code(await api.call('DELETE', `/api/admin/users/${id('admin')}`, { auth: ceo }))).toBe(
+      'PERM-003',
+    );
     expect(
       code(
         await api.call('PATCH', `/api/admin/users/${id('frank')}`, {
-          auth: admin,
-          body: { role: 'ceo' },
+          auth: ceo,
+          body: { role: 'admin' },
         }),
       ),
     ).toBe('PERM-003');
+    expect(
+      code(
+        await api.call('POST', '/api/admin/users', {
+          auth: ceo,
+          body: { username: 'boss2', display_name: 'Boss', role: 'admin' },
+        }),
+      ),
+    ).toBe('PERM-003');
+    // a CEO still manages everyone below admin
+    expect(
+      (
+        await api.call('PATCH', `/api/admin/users/${id('magnus')}`, {
+          auth: ceo,
+          body: { display_name: 'Magnus D1' },
+        })
+      ).status,
+    ).toBe(200);
+    // an admin resets a CEO's password (the CEO's sessions end)
+    const ceoReset = await api.call('PATCH', `/api/admin/users/${id('ceo')}`, {
+      auth: admin,
+      body: { reset_password: true },
+    });
+    expect(ceoReset.status).toBe(200);
+    expect(typeof ceoReset.body.temp_password).toBe('string');
+    expect(code(await api.call('GET', '/api/auth/me', { auth: ceo }))).toBe('AUTH-003');
 
     // delete: row cleared in the sheet, sessions end
     const frank = await api.login('frank');

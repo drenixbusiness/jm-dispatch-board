@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   bucketOf,
+  can,
   canEditTruckRow,
   COUNTER_FILTERS,
   COUNTER_LABELS,
@@ -76,6 +77,8 @@ const card = 'panel'; // rgba glass card, radius 22, blur 20
 export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   const me = useMe();
   const live = useLive();
+  // Updaters and afterhours do not see Gross: no Gross booked card (the server blanks their totals too).
+  const seesGross = can(me.user.role, 'gross.view');
   const { resolved } = useTheme();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -499,7 +502,9 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                 </section>
               </div>
 
-              <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+              <div
+                className={`grid grid-cols-2 gap-3.5 ${seesGross ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}
+              >
                 {statCard(
                   'roll',
                   'On the road',
@@ -515,25 +520,27 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                   resolved === 'dark' ? '#e3ece9' : '#13302a',
                 )}
                 {statCard('off', 'Off duty', cnt.off, 'Rest, shop or home', '#7c8c87')}
-                <div
-                  className="flex flex-col gap-3.5 rounded-[20px] border border-white/35 p-4 text-white"
-                  style={{
-                    background: 'linear-gradient(140deg, #13a088, #02836f)',
-                    boxShadow: '0 12px 28px rgba(2,131,111,0.30)',
-                  }}
-                  data-stat="gross"
-                >
-                  <span className="grid size-8 place-items-center rounded-full bg-white/20">
-                    <span className="size-[9px] rounded-full bg-white" />
-                  </span>
-                  <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
-                    {formatMoney(gross).replace(/\.\d\d$/, '')}
-                  </span>
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-[13px] font-semibold">Gross booked</span>
-                    <span className="text-[11.5px] opacity-75">Across {loads} loads</span>
-                  </span>
-                </div>
+                {seesGross && (
+                  <div
+                    className="flex flex-col gap-3.5 rounded-[20px] border border-white/35 p-4 text-white"
+                    style={{
+                      background: 'linear-gradient(140deg, #13a088, #02836f)',
+                      boxShadow: '0 12px 28px rgba(2,131,111,0.30)',
+                    }}
+                    data-stat="gross"
+                  >
+                    <span className="grid size-8 place-items-center rounded-full bg-white/20">
+                      <span className="size-[9px] rounded-full bg-white" />
+                    </span>
+                    <span className="text-[30px] font-semibold leading-none tracking-[-0.03em] tabular-nums">
+                      {formatMoney(gross).replace(/\.\d\d$/, '')}
+                    </span>
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-[13px] font-semibold">Gross booked</span>
+                      <span className="text-[11.5px] opacity-75">Across {loads} loads</span>
+                    </span>
+                  </div>
+                )}
               </div>
             </>
           )}

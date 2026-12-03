@@ -14,6 +14,7 @@ export function YesterdayPage() {
     queryFn: () => api<SnapshotDay | null>('GET', '/yesterday'),
   });
   const live = useLive();
+  const me = useMe();
   if (q.isLoading) return <Loading />;
   if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const snap = q.data;
@@ -40,6 +41,7 @@ export function YesterdayPage() {
             planReachValue={live.board?.plan_reach ?? 8000}
             canEditRow={() => false}
             allowUpcoming={false}
+            hideGross={!can(me.user.role, 'gross.view')}
             testId="yesterday-grid"
           />
         </div>

@@ -3,8 +3,11 @@ import { ROLES, type Role } from '../enums.js';
 import {
   addDays,
   businessDay,
+  assignableRoles,
   can,
   canEditTruckRow,
+  canManageUser,
+  canSeeGross,
   checkGrossEdit,
   checkTruckEdit,
   editableFields,
@@ -180,6 +183,32 @@ describe('time zone and DST', () => {
   });
 });
 
+describe('Gross visibility and the user hierarchy (owner, 2026-12-03)', () => {
+  it('dispatch sees own group only; update and afterhours see none; admin, ceo see all', () => {
+    const d = { role: 'dispatch' as const, dispatcher_id: 'D1' };
+    expect(canSeeGross(d, 'D1')).toBe(true);
+    expect(canSeeGross(d, 'D2')).toBe(false);
+    expect(canSeeGross(d, null)).toBe(false);
+    expect(canSeeGross({ role: 'dispatch', dispatcher_id: null }, null)).toBe(false);
+    expect(canSeeGross({ role: 'update', dispatcher_id: null }, 'D1')).toBe(false);
+    expect(canSeeGross({ role: 'afterhours', dispatcher_id: null }, 'D1')).toBe(false);
+    for (const role of ['admin', 'ceo'] as const)
+      expect(canSeeGross({ role, dispatcher_id: null }, 'D2')).toBe(true);
+  });
+  it('admin is the top role: a CEO cannot touch admins nor make them', () => {
+    expect(canManageUser('admin', 'admin')).toBe(true);
+    expect(canManageUser('admin', 'ceo')).toBe(true);
+    expect(canManageUser('ceo', 'admin')).toBe(false);
+    expect(canManageUser('ceo', 'ceo')).toBe(true);
+    expect(canManageUser('ceo', 'dispatch')).toBe(true);
+    expect(canManageUser('dispatch', 'update')).toBe(false);
+    expect(assignableRoles('admin')).toContain('admin');
+    expect(assignableRoles('ceo')).not.toContain('admin');
+    expect(assignableRoles('ceo')).toContain('ceo');
+    expect(assignableRoles('update')).toEqual([]);
+  });
+});
+
 describe('permission matrix (every cell of 6.6)', () => {
   const Y = true;
   const N = false;
@@ -191,7 +220,7 @@ describe('permission matrix (every cell of 6.6)', () => {
     'truck.editIdentity': [N, N, N, Y, Y],
     'truck.manage': [N, N, N, Y, Y],
     'yesterday.edit': [N, N, N, N, N],
-    'gross.view': [Y, Y, Y, Y, Y],
+    'gross.view': [Y, N, N, Y, Y],
     'gross.edit': [Y, N, N, Y, Y],
     'gross.history': [N, N, N, Y, Y],
     'ceo.dashboard': [N, N, N, Y, Y],
@@ -256,9 +285,13 @@ describe('permission matrix (every cell of 6.6)', () => {
   });
   it('afterhours/admin/ceo edit working fields of all trucks', () => {
     for (const r of ['afterhours', 'admin', 'ceo'] as const) {
-      expect(checkTruckEdit(actor(r), other, ['load', 'total'])).toBeNull();
+      expect(checkTruckEdit(actor(r), other, ['load', 'notes'])).toBeNull();
       expect(checkTruckEdit(actor(r), upcoming, ['notes'])).toBeNull();
     }
+    // the Total is the week's Gross: afterhours (no Gross) cannot change it
+    for (const r of ['admin', 'ceo'] as const)
+      expect(checkTruckEdit(actor(r), other, ['total'])).toBeNull();
+    expect(checkTruckEdit(actor('afterhours'), other, ['total'])).toBe('PERM-001');
   });
   it('identity fields are never editable through the state route', () => {
     for (const r of ROLES) expect(checkTruckEdit(actor(r, 'D1'), own, ['driver'])).toBe('PERM-001');

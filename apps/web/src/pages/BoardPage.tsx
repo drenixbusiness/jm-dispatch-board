@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  can,
   canEditTruckRow,
   editableFields,
   COUNTER_FILTERS,
@@ -147,6 +148,7 @@ export function BoardPage() {
             remote={live.remote}
             onEdit={(t, field, v) => void live.editCell(t, field, v)}
             focusGroup={group}
+            hideGross={!can(me.user.role, 'gross.view')}
             testId="board-grid"
           />
         </Suspense>

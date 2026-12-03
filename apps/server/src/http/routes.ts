@@ -6,6 +6,7 @@ import {
   addDays,
   businessDay,
   can,
+  canSeeGross,
   changePasswordSchema,
   computeCounters,
   createUserSchema,
@@ -14,6 +15,7 @@ import {
   driverCreateSchema,
   driverPatchSchema,
   grossHistoryQuerySchema,
+  grossStats,
   grossPutSchema,
   isoDay,
   isValidDay,
@@ -32,6 +34,7 @@ import {
   type BoardResponse,
   type MeResponse,
   type MetricsResponse,
+  type TruckRow,
   type UserRecord,
 } from '@jm/shared';
 import { AppError } from '../core/service.js';
@@ -168,12 +171,12 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   // ------------------------------------------------------------- board
   app.get('/api/board', async (req, reply) => {
-    need(req, 'board.view');
+    const u = need(req, 'board.view');
     const trucks = state.orderedRows();
     const body: BoardResponse = {
       day: businessDay(),
       mode: state.mode,
-      trucks,
+      trucks: trucks.map((r) => state.rowFor(u, r)),
       groups: state.groups(),
       counters: computeCounters(trucks),
       plan_reach: state.planReach(),
@@ -188,18 +191,22 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
     const body = truckPatchSchema.parse(req.body);
     const res = service.patchTruck(u, id, body, body.request_id);
-    return reply.status(res.status).send(res.body);
+    const out = res.body as { row?: TruckRow };
+    return reply
+      .status(res.status)
+      .send(out.row ? { ...out, row: state.rowFor(u, out.row) } : res.body);
   });
 
   app.get('/api/yesterday', async (req, reply) => {
-    need(req, 'yesterday.view');
-    return reply.send(ctx.daily.lastSnapshot());
+    const u = need(req, 'yesterday.view');
+    const snap = ctx.daily.lastSnapshot();
+    return reply.send(snap && { ...snap, trucks: snap.trucks.map((r) => state.rowFor(u, r)) });
   });
 
   // ------------------------------------------------------------- SSE
   let open = 0;
   app.get('/api/stream', async (req, reply) => {
-    need(req, 'board.view');
+    const viewer = need(req, 'board.view');
     if (open >= ctx.cfg.maxStreams)
       return sendError(reply, req, 'SYS-002', { message: 'Too many open connections.' });
     const lastHeader =
@@ -216,8 +223,23 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       'x-request-id': req.id,
     });
     open++;
-    const send = (e: { id: number; type: string; data: unknown }) =>
-      res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e.data)}\n\n`);
+    // A Gross change reaches only those who may see that truck's Gross (not updaters or afterhours,
+    // and a dispatcher only for own group).
+    const visible = (e: { type: string; data: unknown }) => {
+      if (e.type !== 'gross.updated') return true;
+      const truckId = (e.data as { row?: { truck_id?: string } } | null)?.row?.truck_id;
+      return !!truckId && canSeeGross(viewer, state.grossGroupOf(truckId));
+    };
+    // A truck change carries the week's Total: blanked for those who may not see that Gross.
+    const shown = (e: { type: string; data: unknown }) => {
+      const d = e.data as { row?: TruckRow } | null;
+      if (e.type !== 'truck.updated' || !d?.row) return e.data;
+      return { ...d, row: state.rowFor(viewer, d.row) };
+    };
+    const send = (e: { id: number; type: string; data: unknown }) => {
+      if (!visible(e)) return;
+      res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(shown(e))}\n\n`);
+    };
     res.write(`retry: 3000\n\n`);
     if (Number.isFinite(lastId)) {
       const missed = bus.since(lastId);
@@ -249,10 +271,22 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   // ------------------------------------------------------------- gross
   app.get('/api/gross', async (req, reply) => {
-    need(req, 'gross.view');
+    const u = need(req, 'gross.view');
     const { week } = z.object({ week: isoDay.optional() }).parse(req.query);
     const monday = mondayOf(week && isValidDay(week) ? week : businessDay());
-    return reply.send(ctx.daily.grossWeek(monday, service.grossRange(monday, addDays(monday, 6))));
+    const wk = ctx.daily.grossWeek(monday, service.grossRange(monday, addDays(monday, 6)));
+    if (u.role !== 'dispatch') return reply.send(wk);
+    // A dispatcher sees only own group: its trucks, their entries and totals.
+    const trucks = wk.trucks.filter((t) => canSeeGross(u, t.dispatcher_id));
+    const ids = new Set(trucks.map((t) => t.truck_id));
+    const entries = wk.entries.filter((e) => ids.has(e.truck_id));
+    return reply.send({
+      ...wk,
+      groups: wk.groups.filter((g) => canSeeGross(u, g.dispatcher_id)),
+      trucks,
+      entries,
+      stats: grossStats(entries),
+    });
   });
 
   app.put('/api/gross/:day/:truckId', { config: mutLimit }, async (req, reply) => {

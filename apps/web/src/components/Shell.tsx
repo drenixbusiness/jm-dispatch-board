@@ -150,6 +150,7 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
   }
   const isAdmin = can(me.user.role, 'admin.details');
   const isCeoView = can(me.user.role, 'ceo.dashboard');
+  const seesGross = can(me.user.role, 'gross.view');
   const onBoard = loc.pathname === '/board';
   const group = params.get('group');
   const palette = GROUP_PALETTE[resolved];
@@ -287,9 +288,11 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
         </button>
 
         <span className={`${sectionCls} mt-2`}>Work</span>
-        <NavItem to="/gross" icon={<DollarSign size={16} />} onNavigate={onNavigate}>
-          Gross
-        </NavItem>
+        {seesGross && (
+          <NavItem to="/gross" icon={<DollarSign size={16} />} onNavigate={onNavigate}>
+            Gross
+          </NavItem>
+        )}
         {isCeoView && (
           <>
             <NavItem to="/gross/history" icon={<History size={16} />} onNavigate={onNavigate}>

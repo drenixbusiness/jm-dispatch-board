@@ -102,6 +102,8 @@ export interface GridProps {
   /** Group ids that must be expanded (e.g. sidebar jump). */
   focusGroup?: string | null;
   testId?: string;
+  /** Hide the week's Total and Plan reach (users who do not see Gross: updaters, afterhours). */
+  hideGross?: boolean;
 }
 
 interface Section {
@@ -158,13 +160,17 @@ export function BoardGrid(p: GridProps) {
   /** True between starting an edit and the input getting focus. */
   const editOpening = useRef(false);
 
+  const cols = useMemo(
+    () => (p.hideGross ? COLS.filter((c) => c.key !== 'total' && c.key !== 'plan_reach') : COLS),
+    [p.hideGross],
+  );
   const columns = useMemo<ColumnDef<TruckRow, unknown>[]>(
     () =>
-      COLS.map((c) => helper.display({ id: c.key, header: c.label, size: c.width })) as ColumnDef<
+      cols.map((c) => helper.display({ id: c.key, header: c.label, size: c.width })) as ColumnDef<
         TruckRow,
         unknown
       >[],
-    [],
+    [cols],
   );
   const table = useReactTable({
     data: p.rows,
@@ -212,14 +218,14 @@ export function BoardGrid(p: GridProps) {
   const focusCell = useCallback(
     (row: number, col: number) => {
       const r = Math.max(0, Math.min(flat.length - 1, row));
-      const c = Math.max(0, Math.min(COLS.length - 1, col));
+      const c = Math.max(0, Math.min(cols.length - 1, col));
       setFocus({ row: r, col: c });
       // Focus now if the cell exists (so the next key lands there), else after the re-render.
       const el = document.getElementById(cellId(r, c));
       if (el) el.focus();
       else requestAnimationFrame(() => document.getElementById(cellId(r, c))?.focus());
     },
-    [flat.length],
+    [flat.length, cols.length],
   );
 
   const fieldOk = (col: ColMeta) =>
@@ -229,7 +235,7 @@ export function BoardGrid(p: GridProps) {
 
   const commit = (rowIdx: number, colIdx: number, value: string) => {
     const r = flat[rowIdx];
-    const c = COLS[colIdx];
+    const c = cols[colIdx];
     if (!r || !c || !p.onEdit) return;
     if (value === rawValue(r, c.key)) return;
     p.onEdit(
@@ -241,7 +247,7 @@ export function BoardGrid(p: GridProps) {
 
   const startEdit = (rowIdx: number, colIdx: number, initial?: string) => {
     const r = flat[rowIdx];
-    const c = COLS[colIdx];
+    const c = cols[colIdx];
     if (!r || !c || !isEditable(r, c)) return;
     if (c.key === 'status') {
       setMenuFor(rowIdx);
@@ -296,10 +302,10 @@ export function BoardGrid(p: GridProps) {
           !e.ctrlKey &&
           !e.metaKey &&
           !e.altKey &&
-          COLS[colIdx]?.key !== 'status'
+          cols[colIdx]?.key !== 'status'
         ) {
           const r = flat[rowIdx];
-          const c = COLS[colIdx];
+          const c = cols[colIdx];
           if (r && c && isEditable(r, c)) {
             e.preventDefault();
             startEdit(rowIdx, colIdx, e.key);
@@ -319,7 +325,7 @@ export function BoardGrid(p: GridProps) {
         <table className="board-table" role="grid" aria-rowcount={flat.length}>
           <colgroup>
             <col style={{ width: 30 }} />
-            {COLS.map((c) => (
+            {cols.map((c) => (
               <col key={c.key} style={{ width: c.width }} />
             ))}
           </colgroup>
@@ -328,7 +334,7 @@ export function BoardGrid(p: GridProps) {
               <tr key={hg.id}>
                 <th aria-label="row" />
                 {hg.headers.map((h, i) => {
-                  const c = COLS[i] as ColMeta;
+                  const c = cols[i] as ColMeta;
                   return (
                     <th key={h.id} className={c.align === 'right' ? 'text-right' : ''}>
                       <span className="inline-flex items-center gap-1">
@@ -349,7 +355,7 @@ export function BoardGrid(p: GridProps) {
                 s.rows.length > 0 && !!p.onEdit && s.rows.every((r) => !p.canEditRow(r));
               return [
                 <tr key={`g-${s.id}`} className="group-row" id={`group-${s.id}`}>
-                  <td colSpan={COLS.length + 1}>
+                  <td colSpan={cols.length + 1}>
                     <button
                       className="focus-ring sticky left-0 flex items-center justify-center px-8 py-1.5"
                       style={{ width: 'var(--view-w, 100%)' }}
@@ -405,7 +411,7 @@ export function BoardGrid(p: GridProps) {
                               <span className="mono">{rowIdx + 1}</span>
                             )}
                           </td>
-                          {COLS.map((c, colIdx) => {
+                          {cols.map((c, colIdx) => {
                             const editable = isEditable(r, c);
                             const key = cellKey(r.truck_id, c.key);
                             const ui = p.cells?.get(key);

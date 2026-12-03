@@ -3,6 +3,7 @@
  * Writes go to SQLite first (service.ts), then here.
  */
 import {
+  canSeeGross,
   DEFAULT_SETTINGS,
   STATUSES,
   UPCOMING,
@@ -123,6 +124,16 @@ export class BoardState {
     if (row) return BoardState.inUpcoming(row, known) ? null : row.dispatcher_id;
     const t = this.ref.trucks.find((x) => x.truck_id === truckId);
     return t?.dispatcher_id && known.has(t.dispatcher_id) ? t.dispatcher_id : null;
+  }
+
+  /**
+   * The row as this user may see it: the week's Total (Gross) is blanked for trucks whose Gross
+   * the user may not see (updaters: none; a dispatcher: other groups).
+   */
+  rowFor(viewer: Pick<UserRecord, 'role' | 'dispatcher_id'>, r: TruckRow): TruckRow {
+    return r.total === null || canSeeGross(viewer, this.grossGroupOf(r.truck_id))
+      ? r
+      : { ...r, total: null };
   }
 
   static inUpcoming(r: TruckRow, knownDispatchers: Set<string>): boolean {

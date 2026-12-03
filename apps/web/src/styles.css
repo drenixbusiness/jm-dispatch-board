@@ -285,32 +285,39 @@ body {
     scrollbar-color: var(--scroll) transparent;
   }
 }
-::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-  margin: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background-color: var(--scroll);
-  background-clip: padding-box;
-  border: 4px solid transparent;
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scroll-hover);
-  border-width: 3px;
-}
-::-webkit-scrollbar-thumb:active {
-  background-color: var(--scroll-active);
-  border-width: 3px;
-}
-::-webkit-scrollbar-button,
-::-webkit-scrollbar-corner {
-  display: none;
-  background: transparent;
+/*
+ * In the base layer on purpose: unlayered rules beat every layered rule whatever the selector, so
+ * these defaults, left unlayered, overrode the table cards' own scrollbar (components layer) and
+ * the thumb started beside the header instead of under it.
+ */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scroll);
+    background-clip: padding-box;
+    border: 4px solid transparent;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scroll-hover);
+    border-width: 3px;
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--scroll-active);
+    border-width: 3px;
+  }
+  ::-webkit-scrollbar-button,
+  ::-webkit-scrollbar-corner {
+    display: none;
+    background: transparent;
+  }
 }
 /* Rows of chips that scroll sideways on phones: no visible scrollbar. */
 .no-scrollbar {

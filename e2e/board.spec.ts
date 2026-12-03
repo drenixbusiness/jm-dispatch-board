@@ -66,7 +66,8 @@ test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
 });
 
 test('optimistic update, then rollback with the error code on failure', async ({ page }) => {
-  await login(page, 'avazbek');
+  // admin: the Total (the week's Gross) is hidden from afterhours since 2026-12-03
+  await login(page, 'admin');
   const total = cell(page, 'T002', 'total');
   const before = (await total.textContent()) ?? '';
   await total.dblclick();
@@ -144,7 +145,7 @@ test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async 
   await expect(user.getByTestId('sheet-banner')).toHaveCount(0);
 });
 
-test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO edit', async ({
+test('Gross: a dispatcher sees and edits only own drivers; updaters see no Gross; admin and CEO edit', async ({
   browser,
 }) => {
   const open = async (u: string) => {
@@ -161,7 +162,7 @@ test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO e
       )
       .toContain(text);
 
-  // magnus (MAGNUS group: T001) edits his own truck; FRANK's T002 is view only.
+  // magnus (MAGNUS group: T001) edits his own truck; FRANK's T002 is not shown at all.
   const magnus = await open('magnus');
   expect(await magnus.locator('th').nth(2).textContent()).toMatch(/^Mon/);
   // Glass dropdown (not a native select): open it and pick the option.
@@ -176,12 +177,15 @@ test('Gross: a dispatcher edits only own drivers; updaters look; admin and CEO e
   await load.press('Enter');
   await saved(magnus, 'LD-magnus');
   await expect(magnus.locator('input[aria-label^="Amount T002"]')).toHaveCount(0);
-  await expect(magnus.locator('tr[data-truck="T002"]')).toHaveAttribute('aria-readonly', 'true');
+  await expect(magnus.locator('tr[data-truck="T002"]')).toHaveCount(0);
 
-  // an updater only looks
-  const dave = await open('dave');
-  await expect(dave.locator('input[aria-label^="Amount "]')).toHaveCount(0);
-  await expect(dave.getByRole('note')).toContainText('View only');
+  // an updater has no Gross: no link, the address leads back to the board, the API refuses
+  const dave = await (await browser.newContext()).newPage();
+  await login(dave, 'dave');
+  await expect(dave.getByRole('link', { name: 'Gross', exact: true })).toHaveCount(0);
+  await dave.goto('/gross');
+  await expect(dave).toHaveURL(/\/board/);
+  expect((await dave.request.get('/api/gross')).status()).toBe(403);
 
   // admin and CEO edit any group
   for (const u of ['admin', 'ceo']) {
@@ -265,8 +269,9 @@ test('session expired page after logout elsewhere; forced password change', asyn
   // Any request now fails with AUTH-003: opening another page makes one for sure, unless a
   // background request (the live stream connecting) got there first and the link is gone.
   // (Never send keys to the page blindly here: the expired page focuses "Sign in again".)
+  // (newbie is an updater: no Gross link; Yesterday is there for every role.)
   await page
-    .getByRole('link', { name: 'Gross', exact: true })
+    .getByRole('link', { name: 'Yesterday', exact: true })
     .click({ timeout: 3000 })
     .catch(() => undefined);
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();

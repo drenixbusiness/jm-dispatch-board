@@ -4,6 +4,7 @@
  * and recorded as an Events row (entity_type ref/user/setting/mode) through the outbox.
  */
 import {
+  canManageUser,
   cleanText,
   normalizePhone,
   normalizeUnit,
@@ -483,25 +484,22 @@ export class AdminService {
 
   /**
    * Guards for changing another account: nobody blocks, restricts, demotes or deletes themselves,
-   * only a CEO changes a CEO account, and the last active admin/CEO stays.
+   * admin is the top role (only an admin changes an admin account), and the last active admin
+   * stays.
    */
   private guardTarget(
     actor: Actor,
     target: UserRecord,
     change: { removesAccess: boolean; selfAllowed?: boolean },
   ): void {
-    if (target.role === 'ceo' && actor.role !== 'ceo')
-      throw new AppError('PERM-003', { message: 'Only a CEO can change a CEO account.' });
+    if (!canManageUser(actor.role, target.role))
+      throw new AppError('PERM-003', { message: 'Only an admin can change an admin account.' });
     if (!change.removesAccess) return;
     if (target.user_id === actor.user_id && !change.selfAllowed)
       throw new AppError('PERM-003', { message: "You can't do this to your own account." });
-    if (target.role === 'admin' || target.role === 'ceo') {
+    if (target.role === 'admin') {
       const others = [...this.st.users.values()].filter(
-        (u) =>
-          u.user_id !== target.user_id &&
-          u.active &&
-          !u.read_only &&
-          (u.role === 'admin' || u.role === 'ceo'),
+        (u) => u.user_id !== target.user_id && u.active && !u.read_only && u.role === 'admin',
       );
       if (others.length === 0)
         throw new AppError('PERM-003', {
@@ -514,6 +512,8 @@ export class AdminService {
     actor: Actor,
     input: z.infer<typeof createUserSchema>,
   ): Promise<{ user: PublicUser; temp_password: string }> {
+    if (!canManageUser(actor.role, input.role))
+      throw new AppError('PERM-003', { message: 'Only an admin can create an admin account.' });
     if (this.st.users.has(input.username)) {
       throw new AppError('VAL-002', {
         field: 'username',
@@ -560,8 +560,8 @@ export class AdminService {
     this.guardTarget(actor, cur, {
       removesAccess: input.active === false || input.read_only === true || demoted,
     });
-    if (role === 'ceo' && cur.role !== 'ceo' && actor.role !== 'ceo')
-      throw new AppError('PERM-003', { message: 'Only a CEO can make a CEO account.' });
+    if (!canManageUser(actor.role, role))
+      throw new AppError('PERM-003', { message: 'Only an admin can make an admin account.' });
     if (input.username !== undefined && input.username !== cur.username) {
       if (this.st.users.has(input.username))
         throw new AppError('VAL-002', {

@@ -62,6 +62,8 @@ function NotFound() {
 function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
   const admin = can(role, 'admin.details');
   const ceoView = can(role, 'ceo.dashboard');
+  // Updaters and afterhours do not see Gross (owner, 2026-12-03).
+  const grossView = can(role, 'gross.view');
   usePrefetchPages(ceoView, admin);
   // The CEO starts on the dashboard; everyone else on the board.
   const home = role === 'ceo' ? '/dashboard' : '/board';
@@ -79,7 +81,7 @@ function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
               <Route path="/board" element={<BoardPage />} />
               <Route path="/dashboard" element={only(ceoView, <DashboardPage />)} />
               <Route path="/yesterday" element={<YesterdayPage />} />
-              <Route path="/gross" element={<GrossPage />} />
+              <Route path="/gross" element={only(grossView, <GrossPage />)} />
               <Route path="/gross/history" element={only(ceoView, <GrossHistoryPage />)} />
               <Route path="/fleet" element={only(ceoView, <FleetPage />)} />
               <Route path="/alerts" element={<AlertsPage />} />
