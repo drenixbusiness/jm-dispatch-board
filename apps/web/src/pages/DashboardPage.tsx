@@ -160,7 +160,13 @@ export function DashboardPage() {
     refetchInterval: 60_000,
   });
   if (q.isLoading) return <Loading label="Loading dashboard…" />;
-  if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.error || !q.data)
+    return (
+      <>
+        <TopBar title="Dashboard" />
+        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+      </>
+    );
   const d = q.data;
   const f = d.fleet;
   const wk = weekMode === 'week' ? d.week : d.last_week;

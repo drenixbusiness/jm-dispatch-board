@@ -32,12 +32,30 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const e = error instanceof ApiError ? error : null;
   const diagnostics = useDiagnostics();
+  if (!diagnostics) {
+    const message = !e || e.status >= 500 ? 'This page is temporarily unavailable.' : errorText(e);
+    return (
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-4 text-[13px] text-muted sm:px-6">
+        <span role="status">{message}</span>
+        {onRetry && (
+          <button
+            type="button"
+            className="focus-ring min-h-8 rounded px-1 text-accent underline underline-offset-2 max-sm:min-h-11"
+            onClick={onRetry}
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="grid flex-1 place-items-center p-10">
-      <div className="panel max-w-md p-6 text-center" role="alert">
-        <AlertOctagon className="mx-auto mb-2 text-danger" />
-        <div className="font-medium">{errorText(error, diagnostics)}</div>
-        {diagnostics && e?.requestId && (
+      <div className="panel max-w-md p-6 text-center" role="alert" data-testid="diagnostic-error">
+        <AlertOctagon aria-hidden className="mx-auto mb-2 text-danger" />
+        <div className="font-medium">{errorText(error, true)}</div>
+        {e && e.status > 0 && <div className="mono mt-1 text-muted">HTTP {e.status}</div>}
+        {e?.requestId && (
           <div className="mt-1 text-muted">
             Reference <span className="mono select-all">{e.requestId}</span>
           </div>

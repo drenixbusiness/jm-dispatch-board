@@ -350,6 +350,51 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
   await expect(admin.getByLabel('Username')).toBeVisible();
 });
 
+test('CEO panels handle a gateway outage without showing diagnostic cards', async ({ browser }) => {
+  const ceo = await (await browser.newContext()).newPage();
+  await login(ceo, 'ceo');
+  const gateway = {
+    status: 502,
+    contentType: 'text/html',
+    body: '<h1>502 Bad Gateway</h1>',
+    headers: { 'x-request-id': 'test-gateway-failure' },
+  };
+  for (const { path, endpoint, title, loaded } of [
+    { path: '/dashboard', endpoint: 'dashboard', title: 'Dashboard', loaded: 'dashboard' },
+    {
+      path: '/gross/history',
+      endpoint: 'gross/history',
+      title: 'Gross history',
+      loaded: 'history',
+    },
+    { path: '/fleet', endpoint: 'ref/dispatchers', title: 'Drivers', loaded: 'fleet' },
+  ]) {
+    let unavailable = true;
+    const request = `**/api/${endpoint}*`;
+    await ceo.route(request, (route) => (unavailable ? route.fulfill(gateway) : route.continue()));
+    await ceo.goto(path);
+    await expect(
+      ceo.getByText('This page is temporarily unavailable.', { exact: true }),
+    ).toBeVisible();
+    await expect(ceo.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(ceo.getByTestId('diagnostic-error')).toHaveCount(0);
+    await expect(ceo.getByText(/502|SYS-001|test-gateway-failure/)).toHaveCount(0);
+    unavailable = false;
+    await ceo.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(ceo.getByTestId(loaded)).toBeVisible();
+    await ceo.unroute(request);
+  }
+
+  const admin = await (await browser.newContext()).newPage();
+  await login(admin, 'admin');
+  await admin.route('**/api/dashboard*', (route) => route.fulfill(gateway));
+  await admin.goto('/dashboard');
+  const card = admin.getByTestId('diagnostic-error');
+  await expect(card).toContainText('SYS-001');
+  await expect(card).toContainText('HTTP 502');
+  await expect(card).toContainText('test-gateway-failure');
+});
+
 test('forced password change and direct sign-in after a staff session expires', async ({
   page,
 }) => {

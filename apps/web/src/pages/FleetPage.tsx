@@ -214,7 +214,20 @@ export function FleetPage() {
   };
 
   if (trucks.isLoading || drivers.isLoading || disp.isLoading) return <Loading />;
-  if (trucks.error || drivers.error) return <ErrorState error={trucks.error ?? drivers.error} />;
+  if (trucks.error || drivers.error || disp.error)
+    return (
+      <>
+        <TopBar title="Drivers" />
+        <ErrorState
+          error={trucks.error ?? drivers.error ?? disp.error}
+          onRetry={() => {
+            if (trucks.error) void trucks.refetch();
+            if (drivers.error) void drivers.refetch();
+            if (disp.error) void disp.refetch();
+          }}
+        />
+      </>
+    );
   const dispatchers = disp.data?.items ?? [];
   const allTrucks = trucks.data?.items ?? [];
   const allDrivers = drivers.data?.items ?? [];
