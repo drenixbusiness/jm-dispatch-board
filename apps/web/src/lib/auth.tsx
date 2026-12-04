@@ -1,18 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { MeResponse } from '@jm/shared';
-import { api, onAuthError, setCsrf, type ApiError } from './api';
+import { can, type MeResponse } from '@jm/shared';
+import { api, errorText, onAuthError, setCsrf, type ApiError } from './api';
 import { takeEarlyMe } from './boot';
 
 type AuthState =
   | { status: 'loading' }
-  | { status: 'anon'; reason?: 'expired' | 'disabled' }
+  | { status: 'anon'; reason?: 'expired' | 'disabled'; diagnostics?: boolean }
   | { status: 'ok'; me: MeResponse };
 
 interface AuthCtx {
   state: AuthState;
   login: (username: string, password: string, remember?: boolean) => Promise<MeResponse>;
   logout: () => Promise<void>;
+  dismissSessionNotice: () => void;
   setMe: (me: MeResponse) => void;
 }
 
@@ -48,12 +49,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onAuthError((e: ApiError) => {
-        if (e.code === 'AUTH-003') {
+        if (e.code === 'AUTH-003' || e.code === 'AUTH-004') {
           setCsrf('');
           qc.clear();
-          setState((s) => (s.status === 'ok' ? { status: 'anon', reason: 'expired' } : s));
-        } else if (e.code === 'AUTH-004') {
-          setState({ status: 'anon', reason: 'disabled' });
+          const disabled = e.code === 'AUTH-004';
+          setState((s) => {
+            if (s.status !== 'ok') return s;
+            return {
+              status: 'anon',
+              reason: disabled ? 'disabled' : 'expired',
+              diagnostics: can(s.me.user.role, 'admin.details'),
+            };
+          });
         } else if (e.code === 'AUTH-005') {
           setState((s) =>
             s.status === 'ok'
@@ -88,7 +95,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: 'anon' });
   }, [qc]);
 
-  return <Ctx.Provider value={{ state, login, logout, setMe }}>{children}</Ctx.Provider>;
+  const dismissSessionNotice = () =>
+    setState((s) => (s.status === 'anon' ? { status: 'anon' } : s));
+
+  return (
+    <Ctx.Provider value={{ state, login, logout, dismissSessionNotice, setMe }}>
+      {children}
+    </Ctx.Provider>
+  );
 }
 
 export function useAuth(): AuthCtx {
@@ -101,4 +115,14 @@ export function useMe(): MeResponse {
   const { state } = useAuth();
   if (state.status !== 'ok') throw new Error('not signed in');
   return state.me;
+}
+
+export function useDiagnostics(): boolean {
+  const { state } = useAuth();
+  return state.status === 'ok' && can(state.me.user.role, 'admin.details');
+}
+
+export function useErrorText() {
+  const diagnostics = useDiagnostics();
+  return useCallback((error: unknown) => errorText(error, diagnostics), [diagnostics]);
 }

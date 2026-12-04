@@ -1,6 +1,7 @@
 import { AlertOctagon, Inbox, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ApiError } from '../lib/api';
+import { ApiError, errorText } from '../lib/api';
+import { useDiagnostics } from '../lib/auth';
 
 /** The same screen index.html shows before the script runs, so starting up does not flash. */
 export function Boot() {
@@ -30,20 +31,17 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const e = error instanceof ApiError ? error : null;
+  const diagnostics = useDiagnostics();
   return (
     <div className="grid flex-1 place-items-center p-10">
       <div className="panel max-w-md p-6 text-center" role="alert">
         <AlertOctagon className="mx-auto mb-2 text-danger" />
-        <div className="font-medium">{e?.message ?? 'Something went wrong.'}</div>
-        <div className="mt-1 text-muted">
-          {e?.code && <span className="mono">{e.code}</span>}
-          {e?.requestId && (
-            <>
-              {' '}
-              · Reference <span className="mono select-all">{e.requestId}</span>
-            </>
-          )}
-        </div>
+        <div className="font-medium">{errorText(error, diagnostics)}</div>
+        {diagnostics && e?.requestId && (
+          <div className="mt-1 text-muted">
+            Reference <span className="mono select-all">{e.requestId}</span>
+          </div>
+        )}
         {onRetry && (
           <button className="btn mt-4" onClick={onRetry}>
             Try again

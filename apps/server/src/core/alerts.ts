@@ -1,7 +1,6 @@
 /**
- * Alerts persist in SQLite and are shown after login until acknowledged.
+ * Diagnostic alerts persist in SQLite and are shown to Admin until acknowledged.
  * Critical ones (SYNC-002, SYNC-004, SYS-002) show as a red banner.
- * Only admin/ceo see `detail`.
  */
 import { CRITICAL_ALERTS, ERRORS, type AlertItem, type ErrorCode } from '@jm/shared';
 import type { DB } from '../db.js';

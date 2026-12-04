@@ -164,6 +164,8 @@ test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async 
   await admin.getByRole('button', { name: 'Switch', exact: true }).click();
   await expect(admin.getByTestId('mode-value')).toHaveText('SHEET');
   await expect(user.getByTestId('sheet-banner')).toBeVisible();
+  await expect(user.getByTestId('sheet-banner')).not.toContainText('MODE-001');
+  await expect(admin.getByTestId('sheet-banner')).toContainText('MODE-001');
   await expect(cell(user, 'T005', 'load')).toHaveAttribute('aria-readonly', 'true');
   // A person edits the Sheet; the board ingests it.
   await user.request.post('/__test/today', {
@@ -295,22 +297,62 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
   await expect(ceo.getByTestId('history-groups').locator('tbody tr').first()).toContainText('$');
   await ceo.getByRole('link', { name: 'Drivers' }).click();
   await expect(ceo.getByTestId('fleet')).toContainText('Driver 1');
+  await expect(ceo.getByRole('link', { name: 'Alerts', exact: true })).toHaveCount(0);
+  await ceo.goto('/admin?tab=sync');
+  await expect(ceo.getByRole('tab', { name: 'Users', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(ceo.getByRole('tab', { name: 'Sync and logs' })).toHaveCount(0);
   // a dispatcher has none of these pages
   const magnus = await (await browser.newContext()).newPage();
   await login(magnus, 'magnus');
   await expect(magnus.getByRole('link', { name: 'Dashboard' })).toHaveCount(0);
+  await expect(magnus.getByRole('link', { name: 'Alerts', exact: true })).toHaveCount(0);
+  await magnus.goto('/alerts');
+  await expect(magnus).toHaveURL(/\/board$/);
   await magnus.goto('/dashboard');
   await expect(magnus.getByTestId('glass-board')).toBeVisible();
   expect(new URL(magnus.url()).pathname).toBe('/board');
 
   const admin = await (await browser.newContext()).newPage();
+  await admin.route('**/api/alerts', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 1,
+            code: 'SYNC-004',
+            level: 'critical',
+            message: 'Sync failed.',
+            detail: 'Test diagnostic',
+            created_at: new Date().toISOString(),
+            acked_at: null,
+          },
+        ],
+      },
+    }),
+  );
   await login(admin, 'admin');
+  await expect(admin.getByTestId('critical-banner')).toContainText('SYNC-004');
+  await admin.getByRole('link', { name: 'Alerts', exact: true }).click();
+  await expect(admin.getByText('Test diagnostic')).toBeVisible();
   await admin.goto('/admin?tab=metrics');
   await expect(admin.getByTestId('metrics')).toContainText('NORMAL');
   await expect(admin.locator('[data-metric="Latency p95"]')).toContainText('ms');
+  await admin.context().clearCookies();
+  await admin
+    .getByRole('link', { name: 'Yesterday', exact: true })
+    .click({ timeout: 3000 })
+    .catch(() => undefined);
+  await expect(admin.getByText('(AUTH-003)', { exact: true })).toBeVisible();
+  await admin.getByRole('button', { name: 'Sign in again' }).click();
+  await expect(admin.getByLabel('Username')).toBeVisible();
 });
 
-test('session expired page after logout elsewhere; forced password change', async ({ page }) => {
+test('forced password change and direct sign-in after a staff session expires', async ({
+  page,
+}) => {
   await page.goto('/');
   await page.getByLabel('Username').fill('newbie');
   await page.getByLabel('Password', { exact: true }).fill(PW);
@@ -325,13 +367,15 @@ test('session expired page after logout elsewhere; forced password change', asyn
   await page.context().clearCookies();
   // Any request now fails with AUTH-003: opening another page makes one for sure, unless a
   // background request (the live stream connecting) got there first and the link is gone.
-  // (Never send keys to the page blindly here: the expired page focuses "Sign in again".)
   // (newbie is an updater: no Gross link; Yesterday is there for every role.)
   await page
     .getByRole('link', { name: 'Yesterday', exact: true })
     .click({ timeout: 3000 })
     .catch(() => undefined);
   await expect(page.getByText('Your session has expired. Please sign in again.')).toBeVisible();
+  await expect(page.getByText('AUTH-003', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
+  await expect(page.getByLabel('Username')).toBeVisible();
 });
 
 test('phone: menu drawer, truck sheet, Gross by day; no sideways page scroll', async ({

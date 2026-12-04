@@ -8,8 +8,8 @@ import { AlertCircle, Clock, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { PASSWORD_MIN_LENGTH, type MeResponse } from '@jm/shared';
 import { JmMark } from '../components/JmMark';
-import { api, errorText } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { api } from '../lib/api';
+import { useAuth, useErrorText } from '../lib/auth';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? '0.1.0';
 
@@ -143,6 +143,7 @@ function PasswordInput({
 }
 
 export function LoginPage({ notice }: { notice?: string }) {
+  const formatError = useErrorText();
   const { login } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(notice ?? null);
@@ -163,7 +164,7 @@ export function LoginPage({ notice }: { notice?: string }) {
     try {
       await login(username.trim(), password, remember);
     } catch (x) {
-      setError(errorText(x));
+      setError(formatError(x));
       setBusy(false);
     }
   };
@@ -249,6 +250,7 @@ function checkChange(current: string, next: string, repeat: string): ChangeError
 }
 
 export function ChangePasswordPage() {
+  const formatError = useErrorText();
   const { setMe, logout } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState('');
@@ -285,7 +287,7 @@ export function ChangePasswordPage() {
       });
       setMe(me);
     } catch (x) {
-      setError(errorText(x));
+      setError(formatError(x));
       setBusy(false);
     }
   };
@@ -347,29 +349,21 @@ export function ChangePasswordPage() {
 
 export function SessionExpiredPage({
   onContinue,
-  disabled,
+  title,
+  notice,
+  code,
 }: {
   onContinue: () => void;
-  disabled?: boolean;
+  title: string;
+  notice: string;
+  code: 'AUTH-003' | 'AUTH-004';
 }) {
   return (
-    <AuthCard title={disabled ? 'Account disabled' : 'Session expired'}>
+    <AuthCard title={title}>
       <div className="login-info login-info-row">
         <Clock size={16} className="flex-none" />
         <span>
-          {disabled ? (
-            <>
-              This account is disabled. Ask your team lead.{' '}
-              <span className="login-version">(AUTH-004)</span>
-            </>
-          ) : (
-            <>
-              Your session has expired. Please sign in again.{' '}
-              <span className="login-version">(AUTH-003)</span>
-              <br />
-              Changes you saved are safe.
-            </>
-          )}
+          {notice} <span className="login-version">({code})</span>
         </span>
       </div>
       <button className="login-submit" onClick={onContinue} autoFocus>

@@ -39,7 +39,7 @@ sudo tail -n 2000 /var/lib/jm-board/logs/jm-board.*.log | grep -E '"level":(40|5
 sudo grep -h 'REQUEST_ID_HERE' /var/lib/jm-board/logs/jm-board.*.log | jq .
 ```
 
-🇺🇿 _Foydalanuvchi "Something went wrong. Reference: …" ko'rsa, o'sha reference (request_id) bo'yicha logni qidiring. Loglarda parol, hash, cookie va kalitlar hech qachon yozilmaydi._
+🇺🇿 _Xato tafsilotlarini Admin sahifasidan foydalanuvchi, vaqt yoki request ID bo'yicha toping. Oddiy foydalanuvchilar muammoni hal qilish uchun kerakli qisqa xabarni ko'radi._
 
 ### What the codes mean (most common)
 

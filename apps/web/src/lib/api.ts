@@ -61,7 +61,7 @@ export async function api<T>(
     const e = new ApiError(
       res.status,
       err?.code ?? 'SYS-001',
-      err?.message ?? `Something went wrong (${res.status}).`,
+      err?.message ?? 'Something went wrong. Try again shortly.',
       err?.request_id ?? res.headers.get('x-request-id'),
       err ?? null,
     );
@@ -72,9 +72,10 @@ export async function api<T>(
   return json as T;
 }
 
-export function errorText(e: unknown): string {
+export function errorText(e: unknown, diagnostics = false): string {
   if (e instanceof ApiError) {
-    if (e.code === 'NETWORK') return e.message;
+    if (!diagnostics && e.status >= 500) return 'Something went wrong. Try again shortly.';
+    if (!diagnostics || e.code === 'NETWORK') return e.message;
     return `${e.message} (${e.code})`;
   }
   return 'Something went wrong.';

@@ -42,8 +42,7 @@ export type Action =
   | 'users.manage'
   | 'mode.switch'
   | 'admin.details'
-  | 'admin.metrics'
-  | 'alerts.basic';
+  | 'admin.metrics';
 
 const ALL: readonly Role[] = ['dispatch', 'update', 'afterhours', 'admin', 'ceo'];
 const ADMINS: readonly Role[] = ['admin', 'ceo'];
@@ -65,9 +64,8 @@ const MATRIX: Record<Action, readonly Role[]> = {
   'ref.manage': ADMINS,
   'users.manage': ADMINS,
   'mode.switch': ADMINS,
-  'admin.details': ADMINS,
+  'admin.details': ['admin'],
   'admin.metrics': ['admin'],
-  'alerts.basic': ALL,
 };
 
 export function can(role: Role, action: Action): boolean {

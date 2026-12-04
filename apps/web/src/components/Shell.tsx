@@ -39,7 +39,7 @@ import {
 import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { bucketOf, can, GROUP_PALETTE, UPCOMING, type AlertItem } from '@jm/shared';
 import { api } from '../lib/api';
-import { useAuth, useMe } from '../lib/auth';
+import { useAuth, useDiagnostics, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { DESKTOP, useMedia } from '../lib/media';
 import { useTheme } from '../lib/theme';
@@ -148,7 +148,8 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
         alerts.set(t.dispatcher_id, (alerts.get(t.dispatcher_id) ?? 0) + 1);
     }
   }
-  const isAdmin = can(me.user.role, 'admin.details');
+  const diagnostics = can(me.user.role, 'admin.details');
+  const managesUsers = can(me.user.role, 'users.manage');
   const isCeoView = can(me.user.role, 'ceo.dashboard');
   const seesGross = can(me.user.role, 'gross.view');
   const onBoard = loc.pathname === '/board';
@@ -306,10 +307,12 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
         <NavItem to="/yesterday" icon={<CalendarClock size={16} />} onNavigate={onNavigate}>
           Yesterday
         </NavItem>
-        <NavItem to="/alerts" icon={<Bell size={16} />} onNavigate={onNavigate}>
-          Alerts
-        </NavItem>
-        {isAdmin && (
+        {diagnostics && (
+          <NavItem to="/alerts" icon={<Bell size={16} />} onNavigate={onNavigate}>
+            Alerts
+          </NavItem>
+        )}
+        {managesUsers && (
           <NavItem to="/admin" icon={<Settings2 size={16} />} onNavigate={onNavigate}>
             Admin
           </NavItem>
@@ -532,6 +535,7 @@ function Drawer({
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  const diagnostics = useDiagnostics();
   const desktop = useMedia(DESKTOP);
   const [navOpen, setNavOpen] = useState(false);
   const page = useRef<HTMLDivElement>(null);
@@ -561,9 +565,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <div ref={page} className="relative z-[1] flex h-full gap-3.5 p-2 sm:p-3 lg:p-3.5">
           {desktop && <Sidebar className="w-[236px]" />}
           <main className="glass-main flex min-w-0 flex-1 flex-col overflow-hidden max-sm:!rounded-[20px]">
-            <CriticalBanner />
+            {diagnostics && <CriticalBanner />}
             <SheetModeBanner />
-            <SyncBanner />
+            {diagnostics && <SyncBanner />}
             <OfflineBar />
             {children}
           </main>

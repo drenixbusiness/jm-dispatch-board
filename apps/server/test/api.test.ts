@@ -279,7 +279,7 @@ describe('board and PATCH', () => {
     );
   });
 
-  it('SYS-001 500 shows request_id; SYS-002 503 on SQLite errors', async () => {
+  it('keeps a request reference separate from the user message on server errors', async () => {
     const api = await makeApi();
     const auth = await api.login('admin');
     api.ctx.service.patchTruck = () => {
@@ -288,7 +288,8 @@ describe('board and PATCH', () => {
     const r = await patch(api, auth, 'T001', { status: 'READY' });
     expect([r.status, code(r)]).toEqual([500, 'SYS-001']);
     const err = r.body.error as { message: string; request_id: string };
-    expect(err.message).toContain(err.request_id);
+    expect(err.request_id).toBe(r.headers['x-request-id']);
+    expect(err.message).toBe('Something went wrong. Try again shortly.');
     api.ctx.service.patchTruck = () => {
       throw Object.assign(new Error('disk I/O error'), { code: 'SQLITE_IOERR' });
     };
@@ -1110,32 +1111,32 @@ describe('admin', () => {
 
   it('admin sync/events views', async () => {
     const api = await makeApi();
-    const auth = await api.login('ceo');
+    const ceo = await api.login('ceo');
+    const auth = await api.login('admin');
     await patch(api, auth, 'T001', { status: 'READY' });
     const s = await api.call('GET', '/api/admin/sync', { auth });
     expect(s.body).toMatchObject({ mode: 'NORMAL', ready: true });
     const e = await api.call('GET', '/api/admin/events', { auth });
     expect((e.body.items as { field_name: string }[])[0]?.field_name).toBe('status');
+    for (const path of ['sync', 'events', 'logs']) {
+      expect((await api.call('GET', `/api/admin/${path}`, { auth: ceo })).status).toBe(403);
+    }
   });
 });
 
 describe('alerts', () => {
-  it('details only for admin/ceo; ack by admin', async () => {
+  it('only Admin can list and acknowledge technical alerts', async () => {
     const api = await makeApi();
     api.ctx.alerts.raise('SYNC-004', 'event xyz: bad value');
-    const d = await api.login('magnus');
-    const a = await api.call('GET', '/api/alerts', { auth: d });
-    expect((a.body.items as { detail: unknown; level: string }[])[0]).toMatchObject({
-      detail: null,
-      level: 'critical',
-    });
     const adm = await api.login('admin');
     const b = await api.call('GET', '/api/alerts', { auth: adm });
     const item = (b.body.items as { id: number; detail: string }[])[0];
     expect(item?.detail).toContain('xyz');
-    expect(code(await api.call('POST', `/api/alerts/${item?.id}/ack`, { auth: d }))).toBe(
-      'PERM-003',
-    );
+    for (const username of ['magnus', 'dave', 'avaz', 'ceo']) {
+      const auth = await api.login(username);
+      expect((await api.call('GET', '/api/alerts', { auth })).status).toBe(403);
+      expect((await api.call('POST', `/api/alerts/${item?.id}/ack`, { auth })).status).toBe(403);
+    }
     expect((await api.call('POST', `/api/alerts/${item?.id}/ack`, { auth: adm })).body.ok).toBe(
       true,
     );
@@ -1173,19 +1174,28 @@ describe('SSE', () => {
     });
   }
 
-  it('replays missed events after Last-Event-ID, sends resync when too far behind, heartbeats', async () => {
+  it('replays events and heartbeats, filters diagnostic alerts by role, and resyncs older clients', async () => {
     const api = await makeApi();
     const auth = await api.login('dave');
+    const admin = await api.login('admin');
     const port = await listen(api);
     const start = api.ctx.bus.lastId;
     api.ctx.bus.publish('alert', { a: 1 });
     api.ctx.bus.publish('alert', { a: 2 });
-    const s1 = await open(port, auth.cookie, start + 1);
-    const text = s1.chunks.join('');
-    expect(text).toContain(`id: ${start + 2}`);
-    expect(text).not.toContain(`id: ${start + 1}\n`);
-    expect(text).toContain(': ping');
-    s1.close();
+    api.ctx.bus.publish('sync.status', { state: 'delayed' });
+    const [adminStream, userStream] = await Promise.all([
+      open(port, admin.cookie, start + 1),
+      open(port, auth.cookie, start),
+    ]);
+    adminStream.close();
+    userStream.close();
+    const adminText = adminStream.chunks.join('');
+    const userText = userStream.chunks.join('');
+    expect(adminText).toContain(`id: ${start + 2}\nevent: alert`);
+    expect(adminText).not.toContain(`id: ${start + 1}\n`);
+    expect(userText).not.toContain('event: alert');
+    expect(userText).toContain('event: sync.status');
+    expect(userText).toContain(': ping');
     for (let i = 0; i < 1100; i++) api.ctx.bus.publish('sync.status', { i });
     const s2 = await open(port, auth.cookie, start);
     expect(s2.chunks.join('')).toContain('event: resync');

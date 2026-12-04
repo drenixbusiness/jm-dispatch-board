@@ -115,9 +115,8 @@ Full logs are local files (primary). The uploader appends only WARN/ERROR, start
 | Reference data (dispatchers, shifts, statuses, settings)      | no                               | no                   | no         | yes                 | yes                 |
 | Users: create, edit, restrict, block, reset password, delete  | no                               | no                   | no         | yes                 | yes                 |
 | Switch mode NORMAL/SHEET                                      | no                               | no                   | no         | yes                 | yes                 |
-| Alert details, Events and Logs                                | no                               | no                   | no         | yes                 | yes                 |
+| System alerts, Sync diagnostics, Events and Logs              | no                               | no                   | no         | yes                 | no                  |
 | Metrics (requests, latency, errors, Sheets calls)             | no                               | no                   | no         | yes                 | no                  |
-| Basic alerts ("sync is slow")                                 | yes                              | yes                  | yes        | yes                 | yes                 |
 
 A dispatch user belongs to exactly one dispatcher group; an update user looks after zero or more groups (`dispatcher_ids`). UPCOMING trucks (no dispatcher) are not editable by dispatch or update users. A view-only (`read_only`) account of any role changes nothing (PERM-004). Only a CEO changes a CEO account.
 
@@ -127,4 +126,4 @@ The owner's existing spreadsheet with all past Gross weeks. Every Monday 00:00 C
 
 ## 6.7 Error codes
 
-PERM-004 (view-only account) and PERM-005 (closed week) were added on 2026-11-12. The full table (code, HTTP status, UI text, Uzbek log text) is implemented in `packages/shared/src/errors.ts`. The UI shows text + code; 500 errors show `request_id`. Critical alerts (SYNC-002, SYNC-004, SYS-002) show as a red banner; others in the bell list. Alerts persist in SQLite and are shown after login until acknowledged. Only Admin/CEO see the details.
+`packages/shared/src/errors.ts` defines API codes, user-facing text, and Uzbek log text. Admin sees diagnostic codes, system alerts and request references. Other roles see plain language for actions they need to take, including signing in again, retrying a failed save, or waiting for editing to resume. System alerts persist in SQLite until acknowledged by Admin.

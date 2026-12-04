@@ -7,7 +7,8 @@ import {
   TEXT_LIMITS,
   type TruckRow,
 } from '@jm/shared';
-import { ApiError, errorText } from '../lib/api';
+import { ApiError } from '../lib/api';
+import { useErrorText } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 import { LoadDateWarning, type LoadData } from './LoadDetails';
@@ -42,6 +43,7 @@ export function LoadDetailsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
   const toast = useToast();
+  const formatError = useErrorText();
   const returnFocus = useRef(document.activeElement);
   const formId = useId();
   const hasDeadhead = parseMiles(draft.deadhead_miles);
@@ -93,7 +95,7 @@ export function LoadDetailsDialog({
         message:
           e instanceof ApiError && e.code === 'VER-001'
             ? 'This truck changed while you were editing. Reopen load details to get the latest values.'
-            : errorText(e),
+            : formatError(e),
       });
     } finally {
       setSaving(false);

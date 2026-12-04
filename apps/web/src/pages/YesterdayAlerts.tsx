@@ -22,7 +22,7 @@ export function YesterdayPage() {
     <>
       <TopBar title="Yesterday">
         {snap && <span className="text-muted">{formatDayUS(snap.day)}</span>}
-        {snap?.taken_late && (
+        {snap?.taken_late && can(me.user.role, 'admin.details') && (
           <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
             Snapshot taken late (SYS-003)
           </span>
@@ -51,10 +51,8 @@ export function YesterdayPage() {
 }
 
 export function AlertsPage() {
-  const me = useMe();
   const alerts = useAlerts();
   const qc = useQueryClient();
-  const admin = can(me.user.role, 'admin.details');
   const ack = useMutation({
     mutationFn: (id: number) => api('POST', `/alerts/${id}/ack`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['alerts'] }),
@@ -77,8 +75,8 @@ export function AlertsPage() {
                   <th>Time (CT)</th>
                   <th>Code</th>
                   <th>Message</th>
-                  {admin && <th>Detail</th>}
-                  {admin && <th />}
+                  <th>Detail</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -95,22 +93,18 @@ export function AlertsPage() {
                       </span>
                     </td>
                     <td>{a.message}</td>
-                    {admin && (
-                      <td className="mono max-w-[420px] break-words text-[12px] text-muted">
-                        {a.detail}
-                      </td>
-                    )}
-                    {admin && (
-                      <td className="text-right">
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => ack.mutate(a.id)}
-                          disabled={ack.isPending}
-                        >
-                          <Check size={13} /> Acknowledge
-                        </button>
-                      </td>
-                    )}
+                    <td className="mono max-w-[420px] break-words text-[12px] text-muted">
+                      {a.detail}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => ack.mutate(a.id)}
+                        disabled={ack.isPending}
+                      >
+                        <Check size={13} /> Acknowledge
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

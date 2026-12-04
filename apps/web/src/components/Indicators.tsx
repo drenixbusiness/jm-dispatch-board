@@ -1,5 +1,6 @@
 import { CloudOff, Lock, RefreshCw, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useDiagnostics } from '../lib/auth';
 import { useLive } from '../lib/live';
 
 function Bar({
@@ -28,8 +29,7 @@ function Bar({
 }
 
 /**
- * Sync with Google Sheets is silent while it works. Only a delay or an outage is shown, as a
- * bar on top of the page: the changes are kept and sync on their own.
+ * Show Admin any delay or outage. Changes are kept and sync on their own.
  */
 export function SyncBanner() {
   const { sync, mode } = useLive();
@@ -51,21 +51,25 @@ export function SyncBanner() {
 }
 
 export function SheetModeBanner() {
+  const diagnostics = useDiagnostics();
   const { mode } = useLive();
   if (mode !== 'SHEET') return null;
   return (
     <Bar tone="warn" icon={<Lock size={14} />} testId="sheet-banner">
-      Board is read-only: the team is working in the Google Sheet. (MODE-001)
+      Board is read-only: the team is working in the Google Sheet.
+      {diagnostics && ' (MODE-001)'}
     </Bar>
   );
 }
 
 export function OfflineBar() {
+  const diagnostics = useDiagnostics();
   const { online } = useLive();
   if (online) return null;
   return (
     <Bar tone="danger" icon={<WifiOff size={14} />}>
-      You're offline. Editing is paused. (WARN-002)
+      You're offline. Editing is paused.
+      {diagnostics && ' (WARN-002)'}
     </Bar>
   );
 }

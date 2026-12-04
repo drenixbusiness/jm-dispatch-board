@@ -32,8 +32,8 @@ import { LoadDetailsDialog } from '../components/LoadDetailsDialog';
 import { Select, type SelectOption } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
-import { api, errorText } from '../lib/api';
-import { useMe } from '../lib/auth';
+import { api } from '../lib/api';
+import { useErrorText, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { PHONE, useMedia } from '../lib/media';
 import { useToast } from '../lib/toast';
@@ -260,6 +260,7 @@ function WeekStats({ s, plan, folded }: { s: GrossStats; plan: number; folded?: 
 }
 
 export function GrossPage() {
+  const formatError = useErrorText();
   const me = useMe();
   const user = me.user;
   const [params, setParams] = useSearchParams();
@@ -317,7 +318,7 @@ export function GrossPage() {
   };
   const saveCell = (d: string, truck: string, body: Record<string, unknown>) => {
     void save(d, truck, body).catch((e) =>
-      toast({ title: 'Not saved', description: errorText(e), tone: 'error' }),
+      toast({ title: 'Not saved', description: formatError(e), tone: 'error' }),
     );
   };
 

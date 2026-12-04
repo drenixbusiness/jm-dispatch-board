@@ -226,6 +226,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     // A Gross change reaches only those who may see that truck's Gross (not updaters or afterhours,
     // and a dispatcher only for own group).
     const visible = (e: { type: string; data: unknown }) => {
+      if (e.type === 'alert') return can(viewer.role, 'admin.details');
       if (e.type !== 'gross.updated') return true;
       const truckId = (e.data as { row?: { truck_id?: string } } | null)?.row?.truck_id;
       return !!truckId && canSeeGross(viewer, state.grossGroupOf(truckId));
@@ -550,9 +551,8 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   // ------------------------------------------------------------- alerts
   app.get('/api/alerts', async (req, reply) => {
-    const u = need(req, 'alerts.basic');
-    const details = can(u.role, 'admin.details');
-    return reply.send({ items: alerts.list({ withDetail: details, includeAcked: false }) });
+    need(req, 'admin.details');
+    return reply.send({ items: alerts.list({ withDetail: true }) });
   });
 
   app.post('/api/alerts/:id/ack', { config: mutLimit }, async (req, reply) => {

@@ -13,7 +13,8 @@ import { Confirm, Modal } from '../components/Modal';
 import { Select } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
-import { api, errorText } from '../lib/api';
+import { api } from '../lib/api';
+import { useErrorText } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 import { useDispatchers } from './AdminUsers';
@@ -35,6 +36,7 @@ function AddDriverForm({
   onDone: () => void;
 }) {
   const toast = useToast();
+  const formatError = useErrorText();
   const [f, setF] = useState({
     name: '',
     phone: '',
@@ -71,7 +73,7 @@ function AddDriverForm({
       toast({ title: 'Driver added', tone: 'ok' });
       onDone();
     } catch (x) {
-      setErr(errorText(x));
+      setErr(formatError(x));
     } finally {
       setBusy(false);
     }
@@ -181,6 +183,7 @@ function AddDriverForm({
 }
 
 export function FleetPage() {
+  const formatError = useErrorText();
   const qc = useQueryClient();
   const toast = useToast();
   const disp = useDispatchers();
@@ -206,7 +209,7 @@ export function FleetPage() {
       toast({ title: 'Saved', tone: 'ok' });
       refresh();
     } catch (e) {
-      toast({ title: 'Not saved', description: errorText(e), tone: 'error' });
+      toast({ title: 'Not saved', description: formatError(e), tone: 'error' });
     }
   };
 

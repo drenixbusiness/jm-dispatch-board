@@ -25,7 +25,7 @@ import type {
 import { api, ApiError } from './api';
 import { takeEarlyBoard } from './boot';
 import { StreamClient } from './sse';
-import { useMe } from './auth';
+import { useDiagnostics, useErrorText, useMe } from './auth';
 import { useToast } from './toast';
 
 export type CellState = 'saving' | 'saved' | 'failed' | 'conflict';
@@ -80,6 +80,8 @@ function useOnline(): boolean {
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const me = useMe();
+  const diagnostics = useDiagnostics();
+  const formatError = useErrorText();
   const qc = useQueryClient();
   const toast = useToast();
   const online = useOnline();
@@ -276,29 +278,25 @@ export function LiveProvider({ children }: { children: ReactNode }) {
               setCells((m) => (m.get(key)?.state === 'saved' ? (m.delete(key), new Map(m)) : m)),
             1700,
           );
-          for (const w of res.warnings)
-            toast({
-              title: w.message,
-              description: `${truckId}: "${String(value)}"`,
-              tone: 'info',
-            });
+          if (diagnostics)
+            for (const w of res.warnings)
+              toast({
+                title: w.message,
+                description: `${truckId}: "${String(value)}"`,
+                tone: 'info',
+              });
         } catch (e) {
           clearPending();
           if (e instanceof ApiError && e.code === 'VER-001' && e.body?.current) {
             replaceRow(e.body.current as TruckRow, { force: true });
             setCell(key, null);
             flash([key], 'conflict');
-            toast({ title: e.message, description: 'VER-001', tone: 'warn' });
+            toast({ title: formatError(e), tone: 'warn' });
             return;
           }
           // Roll back to the last confirmed row.
           replaceRow(serverRows.current.get(truckId) ?? cur, { force: true });
-          const msg =
-            e instanceof ApiError
-              ? e.code === 'NETWORK'
-                ? e.message
-                : `${e.message} (${e.code})`
-              : 'Could not save.';
+          const msg = e instanceof ApiError ? formatError(e) : 'Could not save.';
           setCell(key, { state: 'failed', message: msg, at: Date.now() });
           setTimeout(
             () =>
@@ -313,7 +311,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       chains.current.set(truckId, next);
       await next;
     },
-    [qc, replaceRow, setCell, flash, toast],
+    [qc, replaceRow, setCell, flash, toast, diagnostics, formatError],
   );
 
   const mode = q.data?.mode ?? modeOverride ?? 'NORMAL';

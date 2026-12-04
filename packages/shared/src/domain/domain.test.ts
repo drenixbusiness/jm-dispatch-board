@@ -228,8 +228,7 @@ describe('permission matrix (every cell of 6.6)', () => {
     'ref.manage': [N, N, N, Y, Y],
     'users.manage': [N, N, N, Y, Y],
     'mode.switch': [N, N, N, Y, Y],
-    'admin.details': [N, N, N, Y, Y],
-    'alerts.basic': [Y, Y, Y, Y, Y],
+    'admin.details': [N, N, N, Y, N],
   };
   for (const [action, row] of Object.entries(expected) as [Action, boolean[]][]) {
     ROLES.forEach((role, i) => {

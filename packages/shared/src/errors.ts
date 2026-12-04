@@ -60,7 +60,7 @@ export const ERRORS = {
     http: 403,
     kind: 'http',
     ui: "You don't have access.",
-    uz: "Ruxsat yo'q: bu amal faqat admin yoki ceo uchun.",
+    uz: "Foydalanuvchida bu amal uchun ruxsat yo'q.",
   },
   'PERM-004': {
     http: 403,
@@ -185,7 +185,7 @@ export const ERRORS = {
   'SYS-001': {
     http: 500,
     kind: 'http',
-    ui: 'Something went wrong. Reference: REQUEST_ID.',
+    ui: 'Something went wrong. Try again shortly.',
     uz: 'Kutilmagan server xatosi.',
   },
   'SYS-002': {
@@ -224,10 +224,9 @@ export type ErrorCode = keyof typeof ERRORS;
 
 export const CRITICAL_ALERTS: readonly ErrorCode[] = ['SYNC-002', 'SYNC-004', 'SYS-002'];
 
-export function uiText(code: ErrorCode, params?: { max?: number; requestId?: string }): string {
+export function uiText(code: ErrorCode, params?: { max?: number }): string {
   let t: string = ERRORS[code].ui;
   if (params?.max !== undefined) t = t.replace('N', String(params.max));
-  if (params?.requestId !== undefined) t = t.replace('REQUEST_ID', params.requestId);
   return t;
 }
 

@@ -17,8 +17,8 @@ import {
 import { Confirm, Modal, OneTimePassword } from '../components/Modal';
 import { Select } from '../components/Select';
 import { ErrorState, Loading } from '../components/States';
-import { api, errorText } from '../lib/api';
-import { useMe } from '../lib/auth';
+import { api } from '../lib/api';
+import { useErrorText, useMe } from '../lib/auth';
 import { useToast } from '../lib/toast';
 
 const ROLE_LABEL: Record<Role, string> = {
@@ -77,6 +77,7 @@ function UserForm({
   onSubmit: (f: FormState) => Promise<void>;
 }) {
   const [f, setF] = useState(initial);
+  const formatError = useErrorText();
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -87,7 +88,7 @@ function UserForm({
     try {
       await onSubmit(f);
     } catch (x) {
-      setErr(errorText(x));
+      setErr(formatError(x));
     } finally {
       setBusy(false);
     }
@@ -196,6 +197,7 @@ const toBody = (f: FormState) => ({
 });
 
 export function UsersTab() {
+  const formatError = useErrorText();
   const me = useMe();
   const qc = useQueryClient();
   const toast = useToast();
@@ -219,7 +221,7 @@ export function UsersTab() {
       if (r.temp_password) setPw(r.temp_password);
       else toast({ title: 'Saved', tone: 'ok' });
     },
-    onError: (e) => toast({ title: 'Not saved', description: errorText(e), tone: 'error' }),
+    onError: (e) => toast({ title: 'Not saved', description: formatError(e), tone: 'error' }),
   });
   const del = useMutation({
     mutationFn: (id: string) => api('DELETE', `/admin/users/${id}`),
@@ -227,7 +229,7 @@ export function UsersTab() {
       refresh();
       toast({ title: 'User deleted', tone: 'ok' });
     },
-    onError: (e) => toast({ title: 'Not deleted', description: errorText(e), tone: 'error' }),
+    onError: (e) => toast({ title: 'Not deleted', description: formatError(e), tone: 'error' }),
   });
 
   if (users.isLoading) return <Loading />;

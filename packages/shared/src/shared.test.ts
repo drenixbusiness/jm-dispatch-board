@@ -33,7 +33,7 @@ describe('error table', () => {
   });
   it('fills placeholders', () => {
     expect(uiText('VAL-002', { max: 60 })).toBe('Text is too long (max 60 characters).');
-    expect(uiText('SYS-001', { requestId: 'abc' })).toBe('Something went wrong. Reference: abc.');
+    expect(uiText('SYS-001')).toBe('Something went wrong. Try again shortly.');
   });
 });
 

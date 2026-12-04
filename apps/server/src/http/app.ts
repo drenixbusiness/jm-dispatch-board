@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZodError, type ZodType } from 'zod';
-import { ERRORS, uiText, type ErrorCode } from '@jm/shared';
+import { can, ERRORS, uiText, type ErrorCode } from '@jm/shared';
 import { AppError } from '../core/service.js';
 import { SheetsUnavailable } from '../sync/sheetops.js';
 import { REDACT_PATHS } from '../core/opslog.js';
@@ -41,7 +41,9 @@ export function sendError(
 ): FastifyReply {
   const http = ERRORS[code].http ?? 500;
   req.errorCode = code;
-  const message = extra.message ?? uiText(code, { max: extra.max, requestId: req.id });
+  const diagnostics = req.user && can(req.user.role, 'admin.details');
+  const message =
+    (http < 500 || diagnostics ? extra.message : undefined) ?? uiText(code, { max: extra.max });
   return reply.status(http).send({
     error: {
       code,
@@ -213,8 +215,7 @@ export async function buildApp(
     const url = req.routeOptions.url ?? '';
     if (!url.startsWith('/api/')) return;
     if (MUTATING.has(req.method)) {
-      if (req.headers.origin !== ctx.cfg.appOrigin)
-        return sendError(reply, req, 'PERM-003', { message: 'Request blocked (origin).' });
+      if (req.headers.origin !== ctx.cfg.appOrigin) return sendError(reply, req, 'PERM-003');
       if (ctx.shuttingDown) return sendError(reply, req, 'SYS-002');
     }
     if (PUBLIC.has(url)) return;
@@ -235,7 +236,9 @@ export async function buildApp(
     req.sessionToken = token;
     if (MUTATING.has(req.method) && req.headers['x-csrf'] !== session.csrf) {
       return sendError(reply, req, 'PERM-003', {
-        message: 'Request blocked (CSRF). Reload the page.',
+        message: can(user.role, 'admin.details')
+          ? 'Request blocked (CSRF). Reload the page.'
+          : 'Reload the page and try again.',
       });
     }
     if (user.must_change_password && !MUST_CHANGE_OK.has(url))

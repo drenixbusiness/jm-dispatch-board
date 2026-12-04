@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { can } from '@jm/shared';
 import { Shell, TopBar } from './components/Shell';
@@ -60,11 +60,12 @@ function NotFound() {
 }
 
 function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
-  const admin = can(role, 'admin.details');
+  const managesUsers = can(role, 'users.manage');
+  const diagnostics = can(role, 'admin.details');
   const ceoView = can(role, 'ceo.dashboard');
   // Updaters and afterhours do not see Gross (owner, 2026-12-03).
   const grossView = can(role, 'gross.view');
-  usePrefetchPages(ceoView, admin);
+  usePrefetchPages(ceoView, managesUsers);
   // The CEO starts on the dashboard; everyone else on the board.
   const home = role === 'ceo' ? '/dashboard' : '/board';
   const only = (ok: boolean, el: JSX.Element) => (ok ? el : <Navigate to={home} replace />);
@@ -84,8 +85,8 @@ function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
               <Route path="/gross" element={only(grossView, <GrossPage />)} />
               <Route path="/gross/history" element={only(ceoView, <GrossHistoryPage />)} />
               <Route path="/fleet" element={only(ceoView, <FleetPage />)} />
-              <Route path="/alerts" element={<AlertsPage />} />
-              <Route path="/admin" element={only(admin, <AdminPage />)} />
+              <Route path="/alerts" element={only(diagnostics, <AlertsPage />)} />
+              <Route path="/admin" element={only(managesUsers, <AdminPage />)} />
               <Route path="/login" element={<Navigate to={home} replace />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
@@ -97,20 +98,27 @@ function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
 }
 
 export function App() {
-  const { state } = useAuth();
-  const [ackExpired, setAckExpired] = useState(false);
+  const { state, dismissSessionNotice } = useAuth();
 
   if (state.status === 'loading') return <Boot />;
   if (state.status === 'anon') {
-    if ((state.reason === 'expired' || state.reason === 'disabled') && !ackExpired) {
+    const notice =
+      state.reason === 'expired'
+        ? 'Your session has expired. Please sign in again.'
+        : state.reason === 'disabled'
+          ? 'This account is disabled. Ask your team lead.'
+          : undefined;
+    if (notice && state.diagnostics) {
       return (
         <SessionExpiredPage
-          disabled={state.reason === 'disabled'}
-          onContinue={() => setAckExpired(true)}
+          title={state.reason === 'disabled' ? 'Account disabled' : 'Session expired'}
+          notice={notice}
+          code={state.reason === 'disabled' ? 'AUTH-004' : 'AUTH-003'}
+          onContinue={dismissSessionNotice}
         />
       );
     }
-    return <LoginPage />;
+    return <LoginPage notice={notice} />;
   }
   if (state.me.user.must_change_password) return <ChangePasswordPage />;
   return <SignedIn role={state.me.user.role} />;

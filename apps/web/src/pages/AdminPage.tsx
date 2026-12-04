@@ -12,8 +12,8 @@ import { TopBar } from '../components/Shell';
 import { MetricsTab } from './AdminMetrics';
 import { useDispatchers, UsersTab } from './AdminUsers';
 import { ErrorState, Loading } from '../components/States';
-import { api, errorText } from '../lib/api';
-import { useMe } from '../lib/auth';
+import { api } from '../lib/api';
+import { useErrorText, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 
@@ -22,15 +22,16 @@ type Tab = 'users' | 'ref' | 'sync' | 'mode' | 'metrics';
 export function AdminPage() {
   const me = useMe();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as Tab | null) ?? 'users';
+  const requested = params.get('tab');
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
   const tabs: [Tab, string][] = [
     ['users', 'Users'],
     ...(can(me.user.role, 'admin.metrics') ? ([['metrics', 'Metrics']] as [Tab, string][]) : []),
     ['ref', 'Reference data'],
-    ['sync', 'Sync and logs'],
+    ...(can(me.user.role, 'admin.details') ? ([['sync', 'Sync and logs']] as [Tab, string][]) : []),
     ['mode', 'Mode'],
   ];
+  const tab = tabs.find(([key]) => key === requested)?.[0] ?? 'users';
   return (
     <>
       <TopBar title="Admin">
@@ -55,7 +56,7 @@ export function AdminPage() {
       </TopBar>
       <div className="flex min-h-0 flex-1 flex-col overflow-auto px-3 pb-4 pt-2 sm:px-6 sm:pb-6">
         {tab === 'users' && <UsersTab />}
-        {tab === 'metrics' && can(me.user.role, 'admin.metrics') && <MetricsTab />}
+        {tab === 'metrics' && <MetricsTab />}
         {tab === 'ref' && <RefTab />}
         {tab === 'sync' && <SyncTab />}
         {tab === 'mode' && <ModeTab />}
@@ -222,6 +223,7 @@ function RefTab() {
 }
 
 function RefTable({ def }: { def: KindDef }) {
+  const formatError = useErrorText();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({
@@ -254,7 +256,7 @@ function RefTable({ def }: { def: KindDef }) {
       void qc.invalidateQueries({ queryKey: ['ref'] });
       void qc.invalidateQueries({ queryKey: ['board'] });
     } catch (x) {
-      setErr(errorText(x));
+      setErr(formatError(x));
     }
   };
 
@@ -475,6 +477,7 @@ function SyncTab() {
 // ---------------------------------------------------------------- mode
 
 function ModeTab() {
+  const formatError = useErrorText();
   const live = useLive();
   const toast = useToast();
   const qc = useQueryClient();
@@ -486,7 +489,8 @@ function ModeTab() {
       toast({ title: `Mode: ${r.mode}`, tone: 'ok' });
       void qc.invalidateQueries({ queryKey: ['board'] });
     },
-    onError: (e) => toast({ title: 'Mode not changed', description: errorText(e), tone: 'error' }),
+    onError: (e) =>
+      toast({ title: 'Mode not changed', description: formatError(e), tone: 'error' }),
   });
   return (
     <div className="panel max-w-[640px] p-5">
