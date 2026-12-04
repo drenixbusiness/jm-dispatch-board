@@ -172,11 +172,11 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
   // ------------------------------------------------------------- board
   app.get('/api/board', async (req, reply) => {
     const u = need(req, 'board.view');
-    const trucks = state.orderedRows();
+    const trucks = state.rowsFor(u, state.orderedRows());
     const body: BoardResponse = {
       day: businessDay(),
       mode: state.mode,
-      trucks: trucks.map((r) => state.rowFor(u, r)),
+      trucks,
       groups: state.groups(),
       counters: computeCounters(trucks),
       plan_reach: state.planReach(),
@@ -192,6 +192,12 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     const body = truckPatchSchema.parse(req.body);
     const res = service.patchTruck(u, id, body, body.request_id);
     const out = res.body as { row?: TruckRow };
+    const current = out.row && state.rows.get(out.row.truck_id);
+    if (
+      out.row &&
+      (!state.canSeeRow(u.role, out.row) || (current && !state.canSeeRow(u.role, current)))
+    )
+      throw new AppError('PERM-002');
     return reply
       .status(res.status)
       .send(out.row ? { ...out, row: state.rowFor(u, out.row) } : res.body);
@@ -200,7 +206,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
   app.get('/api/yesterday', async (req, reply) => {
     const u = need(req, 'yesterday.view');
     const snap = ctx.daily.lastSnapshot();
-    return reply.send(snap && { ...snap, trucks: snap.trucks.map((r) => state.rowFor(u, r)) });
+    return reply.send(snap && { ...snap, trucks: state.rowsFor(u, snap.trucks, snap.groups) });
   });
 
   // ------------------------------------------------------------- SSE
@@ -231,15 +237,24 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       const truckId = (e.data as { row?: { truck_id?: string } } | null)?.row?.truck_id;
       return !!truckId && canSeeGross(viewer, state.grossGroupOf(truckId));
     };
-    // A truck change carries the week's Total: blanked for those who may not see that Gross.
-    const shown = (e: { type: string; data: unknown }) => {
-      const d = e.data as { row?: TruckRow } | null;
-      if (e.type !== 'truck.updated' || !d?.row) return e.data;
-      return { ...d, row: state.rowFor(viewer, d.row) };
-    };
     const send = (e: { id: number; type: string; data: unknown }) => {
       if (!visible(e)) return;
-      res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(shown(e))}\n\n`);
+      let { type, data } = e;
+      const update = data as { row?: TruckRow } | null;
+      if (type === 'truck.updated' && update?.row) {
+        const current = state.rows.get(update.row.truck_id);
+        if (
+          !state.canSeeRow(viewer.role, update.row) ||
+          (current && !state.canSeeRow(viewer.role, current))
+        ) {
+          // Reload the visible rows without sending the hidden row on live delivery or replay.
+          type = 'resync';
+          data = {};
+        } else {
+          data = { ...update, row: state.rowFor(viewer, update.row) };
+        }
+      }
+      res.write(`id: ${e.id}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
     };
     res.write(`retry: 3000\n\n`);
     if (Number.isFinite(lastId)) {

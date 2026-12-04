@@ -40,7 +40,7 @@ export function YesterdayPage() {
             groups={snap.groups}
             planReachValue={live.board?.plan_reach ?? 8000}
             canEditRow={() => false}
-            allowUpcoming={false}
+            allowUpcoming={can(me.user.role, 'board.upcoming')}
             hideGross={!can(me.user.role, 'gross.view')}
             testId="yesterday-grid"
           />

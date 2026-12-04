@@ -37,7 +37,7 @@ import {
   type RefObject,
 } from 'react';
 import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { bucketOf, can, GROUP_PALETTE, UPCOMING, type AlertItem } from '@jm/shared';
+import { bucketOf, can, GROUP_PALETTE, isUpcomingRow, UPCOMING, type AlertItem } from '@jm/shared';
 import { api } from '../lib/api';
 import { useAuth, useDiagnostics, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
@@ -137,12 +137,13 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
   }, []);
 
   const groups = board?.groups ?? [];
+  const known = new Set(groups.map((g) => g.dispatcher_id));
   const counts = new Map<string, number>();
   const alerts = new Map<string, number>();
   let upcoming = 0;
   for (const t of board?.trucks ?? []) {
-    if (t.status === UPCOMING || !t.dispatcher_id) upcoming++;
-    else {
+    if (isUpcomingRow(t, known)) upcoming++;
+    else if (t.dispatcher_id) {
       counts.set(t.dispatcher_id, (counts.get(t.dispatcher_id) ?? 0) + 1);
       if (bucketOf(t.status) === 'att')
         alerts.set(t.dispatcher_id, (alerts.get(t.dispatcher_id) ?? 0) + 1);
@@ -278,15 +279,17 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
             })}
           </div>
         )}
-        <button
-          onClick={() => go('/board?group=UPCOMING')}
-          className={navCls(onBoard && group === 'UPCOMING')}
-          aria-current={onBoard && group === 'UPCOMING' ? 'page' : undefined}
-        >
-          <Clock size={16} />
-          <span className="flex-1">Upcoming</span>
-          <span className="mono text-[11px] text-muted">{upcoming}</span>
-        </button>
+        {can(me.user.role, 'board.upcoming') && (
+          <button
+            onClick={() => go(`/board?group=${UPCOMING}`)}
+            className={navCls(onBoard && group === UPCOMING)}
+            aria-current={onBoard && group === UPCOMING ? 'page' : undefined}
+          >
+            <Clock size={16} />
+            <span className="flex-1">Upcoming</span>
+            <span className="mono text-[11px] text-muted">{upcoming}</span>
+          </button>
+        )}
 
         <span className={`${sectionCls} mt-2`}>Work</span>
         {seesGross && (

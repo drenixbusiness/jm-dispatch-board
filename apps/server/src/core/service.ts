@@ -70,12 +70,13 @@ export class BoardService {
     input: TruckPatchInput,
     requestId = input.request_id,
   ): PatchResult {
+    const row = this.state.rows.get(truckId);
+    if (row && !this.state.canSeeRow(actor.role, row)) throw new AppError('PERM-002');
     // Idempotency: a repeated request_id returns the original result.
     const cached = this.cachedResponse(input.request_id);
     if (cached) return cached as PatchResult;
 
     if (this.state.mode === 'SHEET') throw new AppError('MODE-001');
-    const row = this.state.rows.get(truckId);
     if (!row) throw new AppError('VAL-004');
 
     const fields = Object.keys(input.changes);

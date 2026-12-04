@@ -215,6 +215,7 @@ describe('permission matrix (every cell of 6.6)', () => {
   // dispatch, update, afterhours, admin, ceo
   const expected: Record<Action, boolean[]> = {
     'board.view': [Y, Y, Y, Y, Y],
+    'board.upcoming': [N, N, N, Y, Y],
     'yesterday.view': [Y, Y, Y, Y, Y],
     'truck.editWorking': [Y, Y, Y, Y, Y],
     'truck.editIdentity': [N, N, N, Y, Y],
@@ -282,11 +283,16 @@ describe('permission matrix (every cell of 6.6)', () => {
     for (const r of ['update', 'afterhours'] as const)
       expect(checkGrossEdit(actor(r, null, ['D1']), 'D1', '2026-11-12', mon)).toBe('PERM-003');
   });
-  it('afterhours/admin/ceo edit working fields of all trucks', () => {
+  it('afterhours edits assigned rows while admin and CEO can also edit Upcoming', () => {
     for (const r of ['afterhours', 'admin', 'ceo'] as const) {
       expect(checkTruckEdit(actor(r), other, ['load', 'notes'])).toBeNull();
-      expect(checkTruckEdit(actor(r), upcoming, ['notes'])).toBeNull();
     }
+    for (const r of ['admin', 'ceo'] as const) {
+      expect(checkTruckEdit(actor(r), upcoming, ['notes'])).toBeNull();
+      expect(checkTruckEdit(actor(r), other, ['status'], 'UPCOMING')).toBeNull();
+    }
+    expect(checkTruckEdit(actor('afterhours'), upcoming, ['notes'])).toBe('PERM-002');
+    expect(checkTruckEdit(actor('afterhours'), other, ['status'], 'UPCOMING')).toBe('PERM-001');
     // the Total is the week's Gross: afterhours (no Gross) cannot change it
     for (const r of ['admin', 'ceo'] as const)
       expect(checkTruckEdit(actor(r), other, ['total'])).toBeNull();

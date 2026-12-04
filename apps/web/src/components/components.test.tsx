@@ -90,7 +90,7 @@ describe('BoardGrid', () => {
         groups={groups}
         planReachValue={8000}
         canEditRow={(r) => r.dispatcher_id === 'D1'}
-        allowUpcoming={false}
+        allowUpcoming
         onEdit={() => undefined}
       />,
     );

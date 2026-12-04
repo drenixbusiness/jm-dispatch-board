@@ -6,7 +6,8 @@
  * Board rows (working fields):
  * - dispatch: own group only, all working fields.
  * - update: only the groups assigned to the updater (`dispatcher_ids`), only Status, ETA, Notes.
- * - afterhours, admin, ceo: every truck, all working fields.
+ * - afterhours: assigned, active-board rows, except Gross fields.
+ * - admin, ceo: every truck, all working fields, including UPCOMING.
  * Gross (owner, 2026-12-03): dispatch sees and edits only own group's trucks (edits in the current
  * week); admin and ceo see and edit every truck in any week; update and afterhours do not see
  * Gross at all. Gross history: admin and ceo only.
@@ -29,6 +30,7 @@ export interface Actor {
 
 export type Action =
   | 'board.view'
+  | 'board.upcoming'
   | 'yesterday.view'
   | 'yesterday.edit'
   | 'truck.editWorking'
@@ -49,6 +51,7 @@ const ADMINS: readonly Role[] = ['admin', 'ceo'];
 
 const MATRIX: Record<Action, readonly Role[]> = {
   'board.view': ALL,
+  'board.upcoming': ADMINS,
   'yesterday.view': ALL,
   'yesterday.edit': [],
   // dispatch: own group; update: assigned groups. Checked in canEditTruckRow.
@@ -74,6 +77,18 @@ export function can(role: Role, action: Action): boolean {
 
 export function isAdmin(role: Role): boolean {
   return ADMINS.includes(role);
+}
+
+/** The board groups upcoming and unassigned trucks in the same section. */
+export function isUpcomingRow(
+  row: { dispatcher_id: string | null; status: string },
+  knownDispatchers?: ReadonlySet<string>,
+): boolean {
+  return (
+    row.status === UPCOMING ||
+    !row.dispatcher_id ||
+    knownDispatchers?.has(row.dispatcher_id) === false
+  );
 }
 
 /** May this actor see the Gross of a truck in this group? Dispatch: own group only. */
@@ -117,10 +132,10 @@ export function canEditTruckRow(
   row: { dispatcher_id: string | null; status: string },
 ): boolean {
   if (actor.read_only) return false;
+  if (!can(actor.role, 'board.upcoming') && isUpcomingRow(row)) return false;
   if (actor.role === 'dispatch' || actor.role === 'update') {
-    if (row.status === UPCOMING || row.dispatcher_id === null) return false;
     if (actor.role === 'dispatch') return row.dispatcher_id === actor.dispatcher_id;
-    return (actor.dispatcher_ids ?? []).includes(row.dispatcher_id);
+    return row.dispatcher_id !== null && (actor.dispatcher_ids ?? []).includes(row.dispatcher_id);
   }
   return can(actor.role, 'truck.editWorking');
 }
@@ -128,7 +143,7 @@ export function canEditTruckRow(
 /**
  * Check a truck-state change. Returns null if allowed, or the error code.
  * Read-only account first (PERM-004), then fields (PERM-001), then the group (PERM-002).
- * Dispatch and update users may not set a truck to UPCOMING (that would move it out of the group).
+ * Only admin and CEO may set a truck to UPCOMING.
  */
 export function checkTruckEdit(
   actor: Actor,
@@ -142,8 +157,7 @@ export function checkTruckEdit(
     if (!allowed.includes(f)) return 'PERM-001';
   }
   if (!canEditTruckRow(actor, row)) return 'PERM-002';
-  if ((actor.role === 'dispatch' || actor.role === 'update') && newStatus === UPCOMING)
-    return 'PERM-001';
+  if (!can(actor.role, 'board.upcoming') && newStatus === UPCOMING) return 'PERM-001';
   return null;
 }
 

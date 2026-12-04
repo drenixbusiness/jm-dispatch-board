@@ -175,6 +175,13 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             const by = String(d?.by ?? '');
             const fields = (d?.fields as string[] | undefined) ?? [];
             replaceRow(row);
+            // A truck returning from Upcoming was absent from this viewer's board.
+            if (
+              !qc
+                .getQueryData<BoardResponse>(['board'])
+                ?.trucks.some((t) => t.truck_id === row.truck_id)
+            )
+              void qc.invalidateQueries({ queryKey: ['board'] });
             if (by !== me.user.username) {
               flash(
                 fields.map((f) => cellKey(row.truck_id, f)),

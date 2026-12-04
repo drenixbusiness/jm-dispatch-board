@@ -180,13 +180,35 @@ describe('board and PATCH', () => {
     api.fake.calls = [];
     const r = await api.call('GET', '/api/board', { auth });
     expect(r.status).toBe(200);
-    expect((r.body.trucks as unknown[]).length).toBe(10);
+    expect((r.body.trucks as unknown[]).length).toBe(8);
     expect(r.body.counters).toMatchObject({ total: 8 });
     expect((r.body.groups as { main_disp: string }[])[0]?.main_disp).toBe('MAGNUS');
     expect(api.fake.calls).toHaveLength(0); // never waits for Google
     expect(r.headers['x-request-id']).toBeTruthy();
     expect(String(r.headers['content-security-policy'])).toContain("default-src 'self'");
     expect(r.headers['referrer-policy']).toBe('no-referrer');
+  });
+
+  it('shows assigned Upcoming and unassigned trucks only to Admin and CEO on Board and Yesterday', async () => {
+    const api = await makeApi();
+    const admin = await api.login('admin');
+    expect((await patch(api, admin, 'T001', { status: 'UPCOMING' })).status).toBe(200);
+    expect((await patch(api, admin, 'T009', { status: 'READY' })).status).toBe(200);
+    api.ctx.daily.takeSnapshot('2026-11-05', false);
+
+    for (const username of ['magnus', 'dave', 'avaz', 'admin', 'ceo']) {
+      const auth = username === 'admin' ? admin : await api.login(username);
+      const allowed = username === 'admin' || username === 'ceo';
+      for (const path of ['/api/board', '/api/yesterday']) {
+        const response = await api.call('GET', path, { auth });
+        expect(response.status).toBe(200);
+        const ids = (response.body.trucks as { truck_id: string }[]).map((r) => r.truck_id);
+        expect(ids).toContain('T002');
+        for (const id of ['T001', 'T009']) expect(ids.includes(id)).toBe(allowed);
+      }
+      if (!allowed)
+        expect(code(await patch(api, auth, 'T001', { notes: 'hidden row' }))).toBe('PERM-002');
+    }
   });
 
   it('200 + version bump + SSE event; idempotent request_id', async () => {
@@ -1201,6 +1223,30 @@ describe('SSE', () => {
     expect(s2.chunks.join('')).toContain('event: resync');
     s2.close();
     await api.app.close();
+  });
+
+  it('resyncs staff without replaying the details of a truck that moved to Upcoming', async () => {
+    const api = await makeApi();
+    const admin = await api.login('admin');
+    const afterhours = await api.login('avaz');
+    const start = api.ctx.bus.lastId;
+    expect((await patch(api, admin, 'T001', { notes: 'private Upcoming details' })).status).toBe(
+      200,
+    );
+    expect((await patch(api, admin, 'T001', { status: 'UPCOMING' })).status).toBe(200);
+    const port = await listen(api);
+    const [manager, staff] = await Promise.all([
+      open(port, admin.cookie, start),
+      open(port, afterhours.cookie, start),
+    ]);
+    manager.close();
+    staff.close();
+    await api.app.close();
+    expect(manager.chunks.join('')).toContain('private Upcoming details');
+    const staffEvents = staff.chunks.join('');
+    expect(staffEvents).toContain('event: resync');
+    expect(staffEvents).not.toContain('truck.updated');
+    expect(staffEvents).not.toContain('private Upcoming details');
   });
 
   it('needs a session and caps open streams', async () => {

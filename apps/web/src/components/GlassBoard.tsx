@@ -20,6 +20,7 @@ import {
   formatPhone,
   GROUP_PALETTE,
   isAdmin,
+  isUpcomingRow,
   STATUS_COLORS,
   STATUSES,
   UPCOMING,
@@ -90,6 +91,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   const live = useLive();
   // Updaters and afterhours do not see Gross: no Gross booked card (the server blanks their totals too).
   const seesGross = can(me.user.role, 'gross.view');
+  const allowUpcoming = can(me.user.role, 'board.upcoming');
   const { resolved } = useTheme();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -131,8 +133,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   const groups = board?.groups ?? [];
   const gIdx = new Map(groups.map((g, i) => [g.dispatcher_id, i]));
   const known = new Set(groups.map((g) => g.dispatcher_id));
-  const isUp = (t: TruckRow) =>
-    t.status === UPCOMING || !t.dispatcher_id || !known.has(t.dispatcher_id);
+  const isUp = (t: TruckRow) => isUpcomingRow(t, known);
 
   const base = all.filter(
     (t) =>
@@ -147,7 +148,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
     .slice()
     .sort((a, b) => Number(bucketOf(b.status) === 'att') - Number(bucketOf(a.status) === 'att'));
   const ids = shown.map((t) => t.truck_id);
-  const selT = sel ? all.find((t) => t.truck_id === sel) : undefined;
+  const selT = sel ? all.find((t) => t.truck_id === sel && (allowUpcoming || !isUp(t))) : undefined;
 
   const editingAllowed = live.mode !== 'SHEET' && live.online;
   const fields = editableFields(me.user);
@@ -187,8 +188,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
       if (e.key.length !== 1 || !s.selT) return;
       const st = STATUSES.find((x) => x.hotkey === e.key.toLowerCase());
       if (st && canEdit(s.selT, 'status')) {
-        if (st.code === UPCOMING && (me.user.role === 'dispatch' || me.user.role === 'update'))
-          return;
+        if (st.code === UPCOMING && !allowUpcoming) return;
         e.preventDefault();
         void live.editCell(s.selT.truck_id, 'status', st.code);
       }
@@ -719,7 +719,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
               : titleCase(groups.find((x) => x.dispatcher_id === selT.dispatcher_id)?.label ?? '')
           }
           canEdit={(field) => canEdit(selT, field)}
-          allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
+          allowUpcoming={allowUpcoming}
           onClose={() => setSel(null)}
         />
       )}

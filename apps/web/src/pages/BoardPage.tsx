@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   can,
   canEditTruckRow,
@@ -8,6 +8,7 @@ import {
   COUNTER_LABELS,
   computeCounters,
   formatDayUS,
+  UPCOMING,
   type Counters,
   type TruckRow,
 } from '@jm/shared';
@@ -64,6 +65,7 @@ export function BoardPage() {
   const q = params.get('q') ?? '';
   const f = params.get('f') as keyof Counters | null;
   const group = params.get('group');
+  const allowUpcoming = can(me.user.role, 'board.upcoming');
 
   const all = useMemo(() => live.board?.trucks ?? [], [live.board]);
   const counters = useMemo(() => computeCounters(all), [all]);
@@ -74,6 +76,12 @@ export function BoardPage() {
       ),
     [all, q, f],
   );
+
+  if (!allowUpcoming && group === UPCOMING) {
+    const query = new URLSearchParams(params);
+    query.delete('group');
+    return <Navigate to={{ pathname: '/board', search: query.toString() }} replace />;
+  }
 
   if (live.isLoading) return <Loading label="Loading board…" />;
   if (live.error || !live.board) return <ErrorState error={live.error} onRetry={live.refetch} />;
@@ -145,7 +153,7 @@ export function BoardPage() {
             planReachValue={live.board.plan_reach}
             canEditRow={canEdit}
             editableFields={editableFields(me.user)}
-            allowUpcoming={me.user.role !== 'dispatch' && me.user.role !== 'update'}
+            allowUpcoming={allowUpcoming}
             cells={live.cells}
             flashes={live.flashes}
             remote={live.remote}

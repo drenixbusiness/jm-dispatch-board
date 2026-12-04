@@ -24,6 +24,7 @@ import {
 import {
   formatMoney,
   formatPhone,
+  isUpcomingRow,
   planReach,
   relativeMinutes,
   UPCOMING,
@@ -191,15 +192,10 @@ export function BoardGrid(p: GridProps) {
       header: g,
       rows: all.filter((r) => r.dispatcher_id === g.dispatcher_id && r.status !== UPCOMING),
     }));
-    out.push({
-      id: UPCOMING,
-      header: null,
-      rows: all.filter(
-        (r) => r.status === UPCOMING || !r.dispatcher_id || !known.has(r.dispatcher_id),
-      ),
-    });
+    if (p.allowUpcoming)
+      out.push({ id: UPCOMING, header: null, rows: all.filter((r) => isUpcomingRow(r, known)) });
     return out.filter((s) => s.rows.length > 0 || s.header);
-  }, [table, p.groups, p.rows]);
+  }, [table, p.groups, p.rows, p.allowUpcoming]);
 
   // Flat list of visible rows for keyboard navigation.
   const flat = useMemo(
@@ -529,6 +525,7 @@ export function BoardGrid(p: GridProps) {
                                     <Popover.Anchor asChild>{cell}</Popover.Anchor>
                                     <Popover.Portal>
                                       <Popover.Content
+                                        className="z-50"
                                         sideOffset={2}
                                         align="start"
                                         onOpenAutoFocus={(e) => e.preventDefault()}

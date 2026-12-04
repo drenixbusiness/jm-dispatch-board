@@ -104,6 +104,7 @@ Full logs are local files (primary). The uploader appends only WARN/ERROR, start
 | Action                                                        | dispatch                         | update               | afterhours | admin               | ceo                 |
 | ------------------------------------------------------------- | -------------------------------- | -------------------- | ---------- | ------------------- | ------------------- |
 | View Board, Yesterday                                         | yes                              | yes                  | yes        | yes                 | yes                 |
+| View or set Upcoming                                          | no                               | no                   | no         | yes                 | yes                 |
 | Edit Status, ETA, Notes                                       | own group only                   | assigned groups only | all        | all                 | all                 |
 | Edit Load, Origin, Destination, Total                         | own group only                   | no                   | all        | all                 | all                 |
 | Edit Driver, Unit, EQ, Phone                                  | no                               | no                   | no         | yes                 | yes                 |
@@ -118,7 +119,7 @@ Full logs are local files (primary). The uploader appends only WARN/ERROR, start
 | System alerts, Sync diagnostics, Events and Logs              | no                               | no                   | no         | yes                 | no                  |
 | Metrics (requests, latency, errors, Sheets calls)             | no                               | no                   | no         | yes                 | no                  |
 
-A dispatch user belongs to exactly one dispatcher group; an update user looks after zero or more groups (`dispatcher_ids`). UPCOMING trucks (no dispatcher) are not editable by dispatch or update users. A view-only (`read_only`) account of any role changes nothing (PERM-004). Only a CEO changes a CEO account.
+A dispatcher belongs to exactly one dispatcher group. An updater looks after the assigned groups (`dispatcher_ids`). The Upcoming section includes rows marked `UPCOMING` and rows without a recognized dispatcher. Only Admin and CEO receive those rows on Board, Yesterday and live updates. A view-only (`read_only`) account of any role cannot change working fields (PERM-004).
 
 ## 6.6b Weekly Gross archive (SHEET_GROSS_ARCHIVE_ID)
 

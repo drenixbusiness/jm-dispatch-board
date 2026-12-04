@@ -3,10 +3,11 @@
  * Writes go to SQLite first (service.ts), then here.
  */
 import {
+  can,
   canSeeGross,
   DEFAULT_SETTINGS,
+  isUpcomingRow,
   STATUSES,
-  UPCOMING,
   type Dispatcher,
   type Driver,
   type GroupHeader,
@@ -106,17 +107,15 @@ export class BoardState {
   /** Rows in Today order: dispatcher groups by sort order, then the UPCOMING section. */
   orderedRows(rows: Iterable<TruckRow> = this.rows.values()): TruckRow[] {
     const dOrder = new Map(this.ref.dispatchers.map((d) => [d.dispatcher_id, d.sort_order]));
+    const known = new Set(dOrder.keys());
     const key = (r: TruckRow) =>
-      r.status === UPCOMING || r.dispatcher_id === null || !dOrder.has(r.dispatcher_id)
-        ? 1_000_000
-        : (dOrder.get(r.dispatcher_id) as number);
+      isUpcomingRow(r, known) ? 1_000_000 : (dOrder.get(r.dispatcher_id as string) ?? 1_000_000);
     return [...rows].sort(
       (a, b) =>
         key(a) - key(b) || a.sort_order - b.sort_order || a.truck_id.localeCompare(b.truck_id),
     );
   }
 
-  /** Is this row shown in the UPCOMING section? */
   /** The dispatcher group a truck's Gross belongs to now (null: UPCOMING / no group). */
   grossGroupOf(truckId: string): string | null {
     const known = new Set(this.ref.dispatchers.map((d) => d.dispatcher_id));
@@ -136,9 +135,23 @@ export class BoardState {
       : { ...r, total: null };
   }
 
-  static inUpcoming(r: TruckRow, knownDispatchers: Set<string>): boolean {
+  canSeeRow(role: UserRecord['role'], row: TruckRow): boolean {
     return (
-      r.status === UPCOMING || r.dispatcher_id === null || !knownDispatchers.has(r.dispatcher_id)
+      can(role, 'board.upcoming') || (!isUpcomingRow(row) && !!this.dispatcher(row.dispatcher_id))
     );
   }
+
+  rowsFor(
+    viewer: Pick<UserRecord, 'role' | 'dispatcher_id'>,
+    rows: readonly TruckRow[],
+    groups: readonly { dispatcher_id: string }[] = this.ref.dispatchers,
+  ): TruckRow[] {
+    const known = new Set(groups.map((d) => d.dispatcher_id));
+    const upcoming = can(viewer.role, 'board.upcoming');
+    return rows
+      .filter((r) => upcoming || !isUpcomingRow(r, known))
+      .map((r) => this.rowFor(viewer, r));
+  }
+
+  static inUpcoming = isUpcomingRow;
 }

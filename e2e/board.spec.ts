@@ -350,6 +350,54 @@ test('CEO starts on the dashboard; history and drivers pages; admin metrics', as
   await expect(admin.getByLabel('Username')).toBeVisible();
 });
 
+test('only Admin and CEO see Upcoming, and staff boards follow a truck leaving and returning', async ({
+  browser,
+}) => {
+  const upcoming = { name: /^Upcoming/ };
+  const staff: Page[] = [];
+  for (const username of ['magnus', 'dave', 'avazbek']) {
+    const page = await (await browser.newContext()).newPage();
+    staff.push(page);
+    await login(page, username);
+    await expect(page.getByRole('button', upcoming)).toHaveCount(0);
+    await expect(page.getByText('UPCOMING', { exact: true })).toHaveCount(0);
+    await page.goto('/board?view=sheet&group=UPCOMING');
+    await expect(page).toHaveURL(/\/board\?view=sheet$/);
+    const status = cell(page, 'T001', 'status');
+    await status.click();
+    const picker = page.getByRole('listbox', { name: 'Status' });
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole('option', { name: /UPCOMING/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
+
+  const admin = await (await browser.newContext()).newPage();
+  const ceo = await (await browser.newContext()).newPage();
+  for (const [page, username] of [
+    [admin, 'admin'],
+    [ceo, 'ceo'],
+  ] as const) {
+    await login(page, username);
+    await expect(
+      page.getByTestId('board-grid').locator('[data-status="UPCOMING"]').first(),
+    ).toBeVisible();
+    await page.getByRole('button', upcoming).click();
+    await expect(page.getByRole('heading', { name: 'Upcoming', exact: true })).toBeVisible();
+  }
+
+  await admin.goto('/board?view=sheet');
+  const status = cell(admin, 'T001', 'status');
+  const previous = await status.locator('[data-status]').getAttribute('data-status');
+  await status.click();
+  await admin.keyboard.press('y');
+  await expect(status).toContainText('UPCOMING');
+  for (const page of staff) await expect(cell(page, 'T001', 'status')).toHaveCount(0);
+
+  await status.click();
+  await admin.locator(`[role="option"] [data-status="${previous}"]`).click();
+  for (const page of staff) await expect(cell(page, 'T001', 'status')).toBeVisible();
+});
+
 test('CEO panels handle a gateway outage without showing diagnostic cards', async ({ browser }) => {
   const ceo = await (await browser.newContext()).newPage();
   await login(ceo, 'ceo');
