@@ -62,8 +62,13 @@ test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
   await expect(trailer).toBeFocused();
   await trailer.fill('0007');
   const loaded = dialog.getByRole('textbox', { name: 'Loaded miles', exact: true });
+  const deadhead = dialog.getByRole('textbox', { name: 'Deadhead miles', exact: true });
   await expect(loaded).toBeDisabled();
-  await dialog.getByRole('textbox', { name: 'Deadhead miles', exact: true }).fill('0');
+  await deadhead.fill('0');
+  await expect(loaded).toBeDisabled();
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('greater than zero');
+  await deadhead.fill('15');
   await loaded.fill('410');
   await dialog.getByLabel('Pickup date').fill('2026-10-30');
   await dialog.getByLabel('Delivery date').fill('2026-11-06');
@@ -216,6 +221,20 @@ test('Gross: a dispatcher sees and edits only own drivers; updaters see no Gross
   await amount.press('Enter');
   await editLoad(magnus, 'T001', 'LD-magnus');
   await saved(magnus, 'LD-magnus');
+  const [amountBox, statusBox, loadBox] = await Promise.all([
+    amount.boundingBox(),
+    magnus
+      .getByRole('combobox', { name: /^Day status T001 / })
+      .first()
+      .boundingBox(),
+    magnus
+      .getByRole('button', { name: /^Load details T001 / })
+      .first()
+      .boundingBox(),
+  ]);
+  expect(amountBox).not.toBeNull();
+  expect(statusBox?.width).toBe(amountBox?.width);
+  expect(loadBox?.width).toBe(amountBox?.width);
   await expect(magnus.locator('input[aria-label^="Amount T002"]')).toHaveCount(0);
   await expect(magnus.locator('tr[data-truck="T002"]')).toHaveCount(0);
 

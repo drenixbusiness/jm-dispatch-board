@@ -338,11 +338,14 @@ describe('manual edits (reader)', () => {
     expect(h.state.rows.get('T004')?.loaded_miles ?? null).toBeNull();
     h.fake.humanEdit(IDS.board, 'Today', `T${rowOf(h, 'T004')}`, 0);
     await h.engine.readOnce();
+    expect(h.state.rows.get('T004')?.loaded_miles ?? null).toBeNull();
+    h.fake.humanEdit(IDS.board, 'Today', `T${rowOf(h, 'T004')}`, 15);
+    await h.engine.readOnce();
     const row = h.state.rows.get('T004');
     expect(row).toMatchObject({
       load: 'LD-777',
       trailer_id: 'TR-777',
-      deadhead_miles: 0,
+      deadhead_miles: 15,
       loaded_miles: 500,
     });
     expect(row?.version).toBe(1);

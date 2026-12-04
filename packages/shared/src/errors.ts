@@ -113,8 +113,8 @@ export const ERRORS = {
   'VAL-006': {
     http: 422,
     kind: 'http',
-    ui: 'Enter deadhead miles before loaded miles. Enter 0 if there were none.',
-    uz: 'Loaded miles oldidan deadhead miles kiriting. Bo‘lmasa, 0 kiriting.',
+    ui: 'Enter deadhead miles as a whole number greater than zero.',
+    uz: 'Deadhead miles uchun noldan katta butun son kiriting.',
   },
   'VAL-007': {
     http: 422,

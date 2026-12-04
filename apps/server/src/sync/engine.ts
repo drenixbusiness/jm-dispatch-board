@@ -806,6 +806,12 @@ export class SyncEngine {
             next.load !== row.load || changes.some((c) => c.col === 'trailer_id')
               ? (canonical('trailer_id', cells[TODAY_COLS.trailer_id]) ?? '')
               : undefined,
+          deadhead_miles: changes.some((c) => c.col === 'deadhead_miles')
+            ? next.deadhead_miles
+            : undefined,
+          loaded_miles: changes.some((c) => c.col === 'loaded_miles')
+            ? next.loaded_miles
+            : undefined,
         })
       : null;
     if (loadError) {

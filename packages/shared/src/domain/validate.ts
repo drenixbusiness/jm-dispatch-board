@@ -134,7 +134,11 @@ export function checkLoadDetails(
     if (missingForNewLoad || clearedForExistingLoad)
       return { code: 'VAL-005', field: 'trailer_id' };
   }
-  if (typeof next.loaded_miles === 'number' && typeof next.deadhead_miles !== 'number')
+  const mileageChanged = changes.deadhead_miles !== undefined || changes.loaded_miles !== undefined;
+  if (
+    changes.deadhead_miles === 0 ||
+    (mileageChanged && typeof next.loaded_miles === 'number' && (next.deadhead_miles ?? 0) <= 0)
+  )
     return { code: 'VAL-006', field: 'deadhead_miles' };
   if ((loadSpanDays(next) ?? 0) < 0) return { code: 'VAL-007', field: 'delivery_date' };
   return null;

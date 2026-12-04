@@ -43,9 +43,9 @@ export function LoadDetailsDialog({
   const [error, setError] = useState<{ field?: string; message: string } | null>(null);
   const toast = useToast();
   const returnFocus = useRef(document.activeElement);
-  const help = useId();
+  const formId = useId();
   const hasDeadhead = parseMiles(draft.deadhead_miles);
-  const canEnterLoaded = hasDeadhead.ok && hasDeadhead.value !== null;
+  const canEnterLoaded = hasDeadhead.ok && (hasDeadhead.value ?? 0) > 0;
   const requireTrailer =
     !!draft.load.trim() && (draft.load !== initial.load || draft.trailer_id !== initial.trailer_id);
   const close = () => {
@@ -57,7 +57,12 @@ export function LoadDetailsDialog({
 
   const submit = async () => {
     if (saving) return;
-    if (draft.loaded_miles !== '' && !canEnterLoaded) {
+    const deadheadChanged = draft.deadhead_miles !== initial.deadhead_miles;
+    const loadedChanged = draft.loaded_miles !== initial.loaded_miles;
+    if (
+      (deadheadChanged && hasDeadhead.ok && hasDeadhead.value === 0) ||
+      ((deadheadChanged || loadedChanged) && draft.loaded_miles !== '' && !canEnterLoaded)
+    ) {
       setError({ field: 'deadhead_miles', message: ERRORS['VAL-006'].ui });
       return;
     }
@@ -114,10 +119,13 @@ export function LoadDetailsDialog({
           {FIELDS.map(([f, label]) => {
             const isDate = f.endsWith('_date');
             const isMiles = f.endsWith('_miles');
+            const id = `${formId}-${f}`;
+            const fieldError = error?.field === f ? error.message : null;
             return (
-              <label key={f} className="flex min-w-0 flex-col gap-1 text-[13px] font-medium">
-                {label}
+              <div key={f} className="flex min-w-0 flex-col gap-1 text-[13px] font-medium">
+                <label htmlFor={id}>{label}</label>
                 <input
+                  id={id}
                   className="input min-h-11 min-w-0 max-w-full text-base disabled:opacity-60 sm:text-sm"
                   type={isDate ? 'date' : 'text'}
                   inputMode={isMiles ? 'numeric' : undefined}
@@ -125,10 +133,8 @@ export function LoadDetailsDialog({
                   value={draft[f]}
                   required={f === 'trailer_id' && requireTrailer}
                   disabled={f === 'loaded_miles' && !canEnterLoaded}
-                  aria-describedby={
-                    f === 'deadhead_miles' || f === 'loaded_miles' ? help : undefined
-                  }
-                  aria-invalid={error?.field === f || undefined}
+                  aria-invalid={!!fieldError || undefined}
+                  aria-describedby={fieldError ? `${id}-error` : undefined}
                   onChange={(e) => {
                     const value = e.currentTarget.value;
                     const replacesLoad =
@@ -148,17 +154,14 @@ export function LoadDetailsDialog({
                     if (error) setError(null);
                   }}
                 />
-                {error?.field === f && (
-                  <span role="alert" className="text-danger">
-                    {error.message}
+                {fieldError && (
+                  <span id={`${id}-error`} role="alert" className="text-danger">
+                    {fieldError}
                   </span>
                 )}
-              </label>
+              </div>
             );
           })}
-          <p id={help} className="text-[12px] text-muted sm:col-span-2">
-            Enter deadhead miles first. Use 0 when there are none.
-          </p>
         </fieldset>
         {typeof data.miles === 'number' &&
           typeof data.deadhead_miles !== 'number' &&

@@ -315,6 +315,7 @@ describe('load details', () => {
     );
     expect(code(await patch(api, dispatcher, 'T001', { load: 'LD-1' }))).toBe('VAL-005');
     expect(code(await patch(api, dispatcher, 'T001', { loaded_miles: 200 }))).toBe('VAL-006');
+    expect(code(await patch(api, dispatcher, 'T001', { deadhead_miles: 0 }))).toBe('VAL-006');
     expect(code(await patch(api, dispatcher, 'T001', { deadhead_miles: -1 }))).toBe('VAL-008');
     expect(code(await patch(api, dispatcher, 'T001', { pickup_date: '2026-02-30' }))).toBe(
       'VAL-007',
@@ -330,8 +331,8 @@ describe('load details', () => {
     const changes = {
       load: 'LD-1',
       trailer_id: '0007',
-      deadhead_miles: 0,
-      loaded_miles: 200,
+      deadhead_miles: 10,
+      loaded_miles: 190,
       pickup_date: '2026-10-30',
       delivery_date: '2026-11-07', // Eight calendar days, crossing DST.
     };
@@ -343,7 +344,7 @@ describe('load details', () => {
     expect(code(await patch(api, dispatcher, 'T001', { trailer_id: '' }))).toBe('VAL-005');
     await api.ctx.engine.flushOnce();
     const row = api.fake.peek(IDS.board, "'Today'!O13:W40").find((r) => r[0] === 'T001');
-    expect(row?.slice(4)).toEqual(['0007', 0, 200, '2026-10-30', '2026-11-07']);
+    expect(row?.slice(4)).toEqual(['0007', 10, 190, '2026-10-30', '2026-11-07']);
     await api.ctx.engine.readOnce();
     expect(api.ctx.state.rows.get('T001')).toMatchObject(changes);
   });
@@ -376,6 +377,7 @@ describe('gross', () => {
     });
     expect(code(await save({ load_ref: 'NEW' }))).toBe('VAL-005');
     expect(code(await save({ loaded_miles: 240 }))).toBe('VAL-006');
+    expect(code(await save({ deadhead_miles: 0, loaded_miles: 240 }))).toBe('VAL-006');
     expect(
       (await save({ load_ref: 'NEW', trailer_id: 'TR-A', deadhead_miles: 60, loaded_miles: 240 }))
         .body,
@@ -390,8 +392,8 @@ describe('gross', () => {
     const api = await makeApi(); // clock: Fri 2026-11-06, week of Mon 2026-11-02
     const body = {
       amount: '1,250.50',
-      deadhead_miles: 0,
-      loaded_miles: 610,
+      deadhead_miles: 10,
+      loaded_miles: 600,
       day_status: 'ENROUTE',
       trailer_id: 'TR-5',
     };
@@ -501,8 +503,8 @@ describe('gross', () => {
       (
         await put(api, ceo, '2026-10-27', 'T005', {
           amount: 3000,
-          deadhead_miles: 0,
-          loaded_miles: 1000,
+          deadhead_miles: 10,
+          loaded_miles: 990,
         })
       ).status,
     ).toBe(200);
@@ -707,7 +709,7 @@ describe('CEO insights and admin metrics', () => {
     ] as const) {
       await api.call('PUT', `/api/gross/2026-10-27/${t}`, {
         auth: ceo,
-        body: { request_id: uuid(), amount: a, deadhead_miles: 0, loaded_miles: 1000 },
+        body: { request_id: uuid(), amount: a, deadhead_miles: 10, loaded_miles: 990 },
       });
     }
     await api.call('PUT', '/api/gross/2026-11-03/T001', {
@@ -750,15 +752,15 @@ describe('CEO insights and admin metrics', () => {
       body: {
         request_id: uuid(),
         amount: 1000,
-        deadhead_miles: 0,
-        loaded_miles: 400,
+        deadhead_miles: 10,
+        loaded_miles: 390,
         load_ref: 'ABC-1',
         trailer_id: 'TR-1',
       },
     });
     await api.call('PUT', '/api/gross/2026-10-21/T005', {
       auth: ceo,
-      body: { request_id: uuid(), amount: 2000, deadhead_miles: 0, loaded_miles: 800 },
+      body: { request_id: uuid(), amount: 2000, deadhead_miles: 10, loaded_miles: 790 },
     });
     await api.call('PUT', '/api/gross/2026-11-02/T001', {
       auth: ceo,
@@ -841,7 +843,7 @@ describe('weekly gross archive', () => {
     const frank = await api.login('frank');
     await api.call('PUT', '/api/gross/2026-11-04/T005', {
       auth: frank,
-      body: { request_id: uuid(), amount: 4321, deadhead_miles: 0, loaded_miles: 1500 },
+      body: { request_id: uuid(), amount: 4321, deadhead_miles: 10, loaded_miles: 1490 },
     });
 
     // Monday 2026-11-09 00:00 CT = 06:00 UTC

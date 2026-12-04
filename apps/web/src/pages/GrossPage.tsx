@@ -115,7 +115,7 @@ const DAY_OPTIONS: SelectOption[] = [
   ...DAY_STATUSES.map((x) => ({ value: x, label: DAY_LABEL[x] ?? x })),
 ];
 
-/** Day status: a compact Glass button (short code) that opens the Glass list. */
+/** Day status: a full-width Glass button that opens the Glass list. */
 function DayStatusSelect({
   value,
   label,
@@ -134,10 +134,10 @@ function DayStatusSelect({
       options={DAY_OPTIONS}
       onChange={(v) => onChange(v || null)}
       listMinWidth={170}
-      triggerClassName={`day-status focus-ring ${value ? 'is-set' : ''} ${big ? '!h-11 !min-w-[104px] !rounded-[12px] !text-[12px]' : ''}`}
+      triggerClassName={`day-status focus-ring ${value ? 'is-set' : ''} ${big ? '!h-11 !rounded-[12px] !px-3 !text-[12px]' : ''}`}
       renderValue={() => (
-        <span className="inline-flex items-center gap-0.5">
-          <span title={value ? DAY_LABEL[value] : 'Day status'}>
+        <span className="flex w-full min-w-0 items-center justify-between gap-1">
+          <span className="truncate" title={value ? DAY_LABEL[value] : 'Day status'}>
             {value ? (big ? DAY_LABEL[value] : DAY_SHORT[value]) : big ? 'Day status' : '—'}
           </span>
           <ChevronDown size={big ? 14 : 10} aria-hidden className="flex-none opacity-60" />
@@ -660,26 +660,24 @@ export function GrossPage() {
                                 }
                                 onCommit={(v) => saveCell(d, t.truck_id, { amount: v })}
                               />
-                              <div className="flex gap-1">
-                                {typeof e?.miles === 'number' && (
-                                  <span
-                                    className="mono self-center whitespace-nowrap px-1 text-[11px] text-muted"
-                                    title={
-                                      typeof e.deadhead_miles === 'number'
-                                        ? `${e.deadhead_miles} deadhead mi${typeof e.loaded_miles === 'number' ? ` + ${e.loaded_miles} loaded mi` : ''}`
-                                        : 'Total miles'
-                                    }
-                                  >
-                                    {e.miles} mi
-                                  </span>
-                                )}
-                                <DayStatusSelect
-                                  label={`Day status ${t.truck_id} ${d}`}
-                                  value={e?.day_status ?? null}
-                                  onChange={(v) => saveCell(d, t.truck_id, { day_status: v })}
-                                />
-                              </div>
+                              <DayStatusSelect
+                                label={`Day status ${t.truck_id} ${d}`}
+                                value={e?.day_status ?? null}
+                                onChange={(v) => saveCell(d, t.truck_id, { day_status: v })}
+                              />
                               {loadButton(d, t, e)}
+                              {typeof e?.miles === 'number' && (
+                                <span
+                                  className="mono whitespace-nowrap px-1 text-[11px] text-muted"
+                                  title={
+                                    typeof e.deadhead_miles === 'number'
+                                      ? `${e.deadhead_miles} deadhead mi${typeof e.loaded_miles === 'number' ? ` + ${e.loaded_miles} loaded mi` : ''}`
+                                      : 'Total miles'
+                                  }
+                                >
+                                  {e.miles} mi
+                                </span>
+                              )}
                             </div>
                           </td>
                         );

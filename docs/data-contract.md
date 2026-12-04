@@ -37,8 +37,8 @@ Visible: `Today`, `Yesterday`, `Gross`, `validation`. Technical: `Trucks`, `Driv
 | Q (hidden) | updated_by     | username or `sheet`                                                    |
 | R (hidden) | updated_at_utc | ISO                                                                    |
 | S          | Trailer ID     | text, max 60, required for a new or changed Load ID                    |
-| T          | Deadhead Miles | whole number, including 0                                              |
-| U          | Loaded Miles   | whole number, requires Deadhead Miles                                  |
+| T          | Deadhead Miles | positive whole number for new entries                                  |
+| U          | Loaded Miles   | whole number, requires positive Deadhead Miles when edited             |
 | V          | Pickup Date    | ISO calendar date (YYYY-MM-DD)                                         |
 | W          | Delivery Date  | ISO calendar date, on or after pickup                                  |
 
