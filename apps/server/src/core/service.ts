@@ -5,7 +5,9 @@
 import {
   businessDay,
   checkGrossEdit,
+  checkLoadDetails,
   checkTruckEdit,
+  LOAD_DETAIL_FIELDS,
   mondayOf,
   ERRORS,
   uiText,
@@ -88,6 +90,8 @@ export class BoardService {
       throw new AppError('VER-001', { current: this.state.rowFor(actor, { ...row }) });
 
     const next: TruckRow = { ...row, ...v.value };
+    const loadError = checkLoadDetails(row.load, next.load, next, v.value);
+    if (loadError) throw new AppError(loadError.code, { field: loadError.field });
     const changed = (WORKING_FIELDS as readonly string[]).filter(
       (f) => canonicalOf(row, f as TodayCol) !== canonicalOf(next, f as TodayCol),
     ) as TodayCol[];
@@ -175,7 +179,18 @@ export class BoardService {
       work_day: day,
       truck_id: truckId,
       amount: v.value.amount !== undefined ? v.value.amount : (prev?.amount ?? null),
-      miles: v.value.miles !== undefined ? v.value.miles : (prev?.miles ?? null),
+      miles: prev?.miles ?? null,
+      trailer_id: v.value.trailer_id ?? prev?.trailer_id ?? '',
+      deadhead_miles:
+        v.value.deadhead_miles !== undefined
+          ? v.value.deadhead_miles
+          : (prev?.deadhead_miles ?? null),
+      loaded_miles:
+        v.value.loaded_miles !== undefined ? v.value.loaded_miles : (prev?.loaded_miles ?? null),
+      pickup_date:
+        v.value.pickup_date !== undefined ? v.value.pickup_date : (prev?.pickup_date ?? null),
+      delivery_date:
+        v.value.delivery_date !== undefined ? v.value.delivery_date : (prev?.delivery_date ?? null),
       day_status: (v.value.day_status !== undefined
         ? v.value.day_status
         : (prev?.day_status ?? null)) as GrossDaily['day_status'],
@@ -186,9 +201,17 @@ export class BoardService {
       dispatcher_id: prev ? prev.dispatcher_id : group,
       driver: prev?.driver || (live?.driver ?? ''),
     };
-    const fields = (['amount', 'miles', 'day_status', 'load_ref'] as const).filter(
-      (f) => String(prev?.[f] ?? '') !== String(next[f] ?? ''),
-    );
+    const loadError = checkLoadDetails(prev?.load_ref ?? '', next.load_ref, next, v.value);
+    if (loadError) throw new AppError(loadError.code, { field: loadError.field });
+    // Historical entries have only a total. Keep it until the dispatcher supplies a split.
+    if (typeof next.deadhead_miles === 'number' || typeof next.loaded_miles === 'number') {
+      next.miles = (next.deadhead_miles ?? 0) + (next.loaded_miles ?? 0);
+    } else if (typeof prev?.deadhead_miles === 'number' || typeof prev?.loaded_miles === 'number') {
+      next.miles = null;
+    }
+    const fields = (
+      ['amount', 'miles', 'day_status', 'load_ref', ...LOAD_DETAIL_FIELDS] as const
+    ).filter((f) => String(prev?.[f] ?? '') !== String(next[f] ?? ''));
     const rowVals = [
       next.work_day,
       next.truck_id,
@@ -200,16 +223,21 @@ export class BoardService {
       next.updated_at,
       next.dispatcher_id ?? '',
       next.driver,
+      ...LOAD_DETAIL_FIELDS.map((f) => next[f] ?? null),
     ];
     this.db.transaction(() => {
       if (fields.length > 0) {
         this.db
           .prepare(
-            `INSERT INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver)
-             VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver)
+            `INSERT INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver,
+                                    trailer_id, deadhead_miles, loaded_miles, pickup_date, delivery_date)
+             VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver,
+                    @trailer_id,@deadhead_miles,@loaded_miles,@pickup_date,@delivery_date)
              ON CONFLICT(work_day, truck_id) DO UPDATE SET amount=excluded.amount, miles=excluded.miles,
              day_status=excluded.day_status, load_ref=excluded.load_ref, updated_by=excluded.updated_by,
-             updated_at=excluded.updated_at, dispatcher_id=excluded.dispatcher_id, driver=excluded.driver`,
+             updated_at=excluded.updated_at, dispatcher_id=excluded.dispatcher_id, driver=excluded.driver,
+             trailer_id=excluded.trailer_id, deadhead_miles=excluded.deadhead_miles, loaded_miles=excluded.loaded_miles,
+             pickup_date=excluded.pickup_date, delivery_date=excluded.delivery_date`,
           )
           .run(next);
         // A change to an archived week: its archive tab is written again.

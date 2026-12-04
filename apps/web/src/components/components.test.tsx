@@ -110,6 +110,7 @@ describe('BoardGrid', () => {
   it('keyboard: Enter edits, typing + Enter commits, Esc cancels', () => {
     vi.useFakeTimers();
     const onEdit = vi.fn();
+    const onEditLoad = vi.fn();
     render(
       <BoardGrid
         rows={[row('T001', 'D1')]}
@@ -118,15 +119,20 @@ describe('BoardGrid', () => {
         canEditRow={() => true}
         allowUpcoming
         onEdit={onEdit}
+        onEditLoad={onEditLoad}
       />,
     );
     const load = document.querySelector('[data-col="load"]') as HTMLElement;
     act(() => load.focus());
     fireEvent.keyDown(load, { key: 'Enter' });
-    const input = screen.getByLabelText('Load') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'LD-42' } });
+    expect(onEditLoad).toHaveBeenCalledWith(expect.objectContaining({ truck_id: 'T001' }));
+    const eta = document.querySelector('[data-col="eta_raw"]') as HTMLElement;
+    act(() => eta.focus());
+    fireEvent.keyDown(eta, { key: 'Enter' });
+    const input = screen.getByLabelText('ETA') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '06 5 PM' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onEdit).toHaveBeenCalledWith('T001', 'load', 'LD-42');
+    expect(onEdit).toHaveBeenCalledWith('T001', 'eta_raw', '06 5 PM');
     expect(onEdit).toHaveBeenCalledTimes(1);
     const notes = document.querySelector('[data-col="notes"]') as HTMLElement;
     act(() => notes.focus());

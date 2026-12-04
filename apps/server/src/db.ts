@@ -138,6 +138,14 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX archive_entries_day ON archive_entries(work_day);
   `,
+  // 4: load details recorded with each daily Gross entry. Existing mileage stays as a total.
+  `
+  ALTER TABLE gross_daily ADD COLUMN trailer_id TEXT NOT NULL DEFAULT '';
+  ALTER TABLE gross_daily ADD COLUMN deadhead_miles INTEGER;
+  ALTER TABLE gross_daily ADD COLUMN loaded_miles INTEGER;
+  ALTER TABLE gross_daily ADD COLUMN pickup_date TEXT;
+  ALTER TABLE gross_daily ADD COLUMN delivery_date TEXT;
+  `,
 ];
 
 export function openDb(file: string): DB {

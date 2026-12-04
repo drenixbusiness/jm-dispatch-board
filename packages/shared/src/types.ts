@@ -2,8 +2,16 @@ import type { GrossStats } from './domain/gross.js';
 import type { DayStatus, EventSource, Mode, Role, ShiftTeam } from './enums.js';
 import type { StatusGroup } from './statuses.js';
 
-/** One row of Today, as the board sees it. */
-export interface TruckRow {
+export interface LoadDetails {
+  trailer_id: string;
+  deadhead_miles: number | null;
+  loaded_miles: number | null;
+  pickup_date: string | null;
+  delivery_date: string | null;
+}
+
+/** One row of Today, as the board sees it. Older snapshots omit the load details. */
+export interface TruckRow extends Partial<LoadDetails> {
   truck_id: string;
   driver: string;
   unit: string;
@@ -112,7 +120,7 @@ export interface EventRow {
   version: number;
 }
 
-export interface GrossDaily {
+export interface GrossDaily extends Partial<LoadDetails> {
   work_day: string;
   truck_id: string;
   amount: number | null;

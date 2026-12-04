@@ -305,6 +305,50 @@ describe('board and PATCH', () => {
   });
 });
 
+describe('load details', () => {
+  it('enforces a trailer, deadhead first, valid date order, and dispatcher ownership on Board', async () => {
+    const api = await makeApi();
+    const dispatcher = await api.login('magnus');
+    expect(code(await patch(api, dispatcher, 'T005', { trailer_id: 'TR-X' }))).toBe('PERM-002');
+    expect(code(await patch(api, await api.login('dave'), 'T001', { trailer_id: 'TR-X' }))).toBe(
+      'PERM-001',
+    );
+    expect(code(await patch(api, dispatcher, 'T001', { load: 'LD-1' }))).toBe('VAL-005');
+    expect(code(await patch(api, dispatcher, 'T001', { loaded_miles: 200 }))).toBe('VAL-006');
+    expect(code(await patch(api, dispatcher, 'T001', { deadhead_miles: -1 }))).toBe('VAL-008');
+    expect(code(await patch(api, dispatcher, 'T001', { pickup_date: '2026-02-30' }))).toBe(
+      'VAL-007',
+    );
+    expect(
+      code(
+        await patch(api, dispatcher, 'T001', {
+          pickup_date: '2026-11-08',
+          delivery_date: '2026-11-07',
+        }),
+      ),
+    ).toBe('VAL-007');
+    const changes = {
+      load: 'LD-1',
+      trailer_id: '0007',
+      deadhead_miles: 0,
+      loaded_miles: 200,
+      pickup_date: '2026-10-30',
+      delivery_date: '2026-11-07', // Eight calendar days, crossing DST.
+    };
+    const saved = await patch(api, dispatcher, 'T001', changes);
+    expect(saved.status).toBe(200);
+    expect(saved.body.row).toMatchObject(changes);
+    expect(code(await patch(api, dispatcher, 'T001', { deadhead_miles: null }))).toBe('VAL-006');
+    expect(code(await patch(api, dispatcher, 'T001', { load: 'LD-2' }))).toBe('VAL-005');
+    expect(code(await patch(api, dispatcher, 'T001', { trailer_id: '' }))).toBe('VAL-005');
+    await api.ctx.engine.flushOnce();
+    const row = api.fake.peek(IDS.board, "'Today'!O13:W40").find((r) => r[0] === 'T001');
+    expect(row?.slice(4)).toEqual(['0007', 0, 200, '2026-10-30', '2026-11-07']);
+    await api.ctx.engine.readOnce();
+    expect(api.ctx.state.rows.get('T001')).toMatchObject(changes);
+  });
+});
+
 describe('gross', () => {
   const put = (
     api: Api,
@@ -315,9 +359,42 @@ describe('gross', () => {
   ) =>
     api.call('PUT', `/api/gross/${day}/${truck}`, { auth, body: { request_id: uuid(), ...body } });
 
+  it('preserves legacy total mileage and computes the total when a split is entered', async () => {
+    const api = await makeApi();
+    const dispatcher = await api.login('magnus');
+    const day = '2026-11-06';
+    api.ctx.db
+      .prepare(
+        'INSERT INTO gross_daily(work_day, truck_id, miles, load_ref, updated_by, updated_at) VALUES(?, ?, ?, ?, ?, ?)',
+      )
+      .run(day, 'T001', 300, 'OLD', 'sheet', '2026-11-06');
+    const save = (body: Record<string, unknown>) => put(api, dispatcher, day, 'T001', body);
+    expect((await save({ amount: 500 })).body).toMatchObject({
+      miles: 300,
+      loaded_miles: null,
+      deadhead_miles: null,
+    });
+    expect(code(await save({ load_ref: 'NEW' }))).toBe('VAL-005');
+    expect(code(await save({ loaded_miles: 240 }))).toBe('VAL-006');
+    expect(
+      (await save({ load_ref: 'NEW', trailer_id: 'TR-A', deadhead_miles: 60, loaded_miles: 240 }))
+        .body,
+    ).toMatchObject({ miles: 300, loaded_miles: 240, deadhead_miles: 60, trailer_id: 'TR-A' });
+    expect(code(await save({ deadhead_miles: null }))).toBe('VAL-006');
+    expect((await save({ deadhead_miles: null, loaded_miles: null })).body).toMatchObject({
+      miles: null,
+    });
+  });
+
   it('dispatch sees and edits own group (current week); updaters see no Gross; admin/ceo any; last write wins', async () => {
     const api = await makeApi(); // clock: Fri 2026-11-06, week of Mon 2026-11-02
-    const body = { amount: '1,250.50', miles: 610, day_status: 'ENROUTE' };
+    const body = {
+      amount: '1,250.50',
+      deadhead_miles: 0,
+      loaded_miles: 610,
+      day_status: 'ENROUTE',
+      trailer_id: 'TR-5',
+    };
     // T005 belongs to D2 (frank)
     const frank = await api.login('frank');
     expect(
@@ -420,9 +497,15 @@ describe('gross', () => {
   it('history keeps the group of the time after a truck moves to another dispatcher', async () => {
     const api = await makeApi();
     const ceo = await api.login('ceo');
-    expect((await put(api, ceo, '2026-10-27', 'T005', { amount: 3000, miles: 1000 })).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await put(api, ceo, '2026-10-27', 'T005', {
+          amount: 3000,
+          deadhead_miles: 0,
+          loaded_miles: 1000,
+        })
+      ).status,
+    ).toBe(200);
     const mv = await api.call('PATCH', '/api/ref/trucks/T005', {
       auth: ceo,
       body: { dispatcher_id: 'D1' },
@@ -624,7 +707,7 @@ describe('CEO insights and admin metrics', () => {
     ] as const) {
       await api.call('PUT', `/api/gross/2026-10-27/${t}`, {
         auth: ceo,
-        body: { request_id: uuid(), amount: a, miles: 1000 },
+        body: { request_id: uuid(), amount: a, deadhead_miles: 0, loaded_miles: 1000 },
       });
     }
     await api.call('PUT', '/api/gross/2026-11-03/T001', {
@@ -664,11 +747,18 @@ describe('CEO insights and admin metrics', () => {
     const ceo = await api.login('ceo');
     await api.call('PUT', '/api/gross/2026-10-20/T001', {
       auth: ceo,
-      body: { request_id: uuid(), amount: 1000, miles: 400, load_ref: 'ABC-1' },
+      body: {
+        request_id: uuid(),
+        amount: 1000,
+        deadhead_miles: 0,
+        loaded_miles: 400,
+        load_ref: 'ABC-1',
+        trailer_id: 'TR-1',
+      },
     });
     await api.call('PUT', '/api/gross/2026-10-21/T005', {
       auth: ceo,
-      body: { request_id: uuid(), amount: 2000, miles: 800 },
+      body: { request_id: uuid(), amount: 2000, deadhead_miles: 0, loaded_miles: 800 },
     });
     await api.call('PUT', '/api/gross/2026-11-02/T001', {
       auth: ceo,
@@ -751,7 +841,7 @@ describe('weekly gross archive', () => {
     const frank = await api.login('frank');
     await api.call('PUT', '/api/gross/2026-11-04/T005', {
       auth: frank,
-      body: { request_id: uuid(), amount: 4321, miles: 1500 },
+      body: { request_id: uuid(), amount: 4321, deadhead_miles: 0, loaded_miles: 1500 },
     });
 
     // Monday 2026-11-09 00:00 CT = 06:00 UTC
@@ -794,7 +884,16 @@ describe('weekly gross archive', () => {
     const ceo = await api.login('ceo');
     await api.call('PUT', '/api/gross/2026-10-27/T005', {
       auth: ceo,
-      body: { request_id: uuid(), amount: 777, miles: 300 },
+      body: {
+        request_id: uuid(),
+        amount: 777,
+        load_ref: 'LD-5',
+        trailer_id: '0007',
+        deadhead_miles: 20,
+        loaded_miles: 280,
+        pickup_date: '2026-10-27',
+        delivery_date: '2026-11-04',
+      },
     });
     await api.ctx.engine.flushOnce();
     api.ctx.db.prepare('DELETE FROM gross_daily').run(); // as if the database file was lost
@@ -802,6 +901,11 @@ describe('weekly gross archive', () => {
     expect(api.ctx.service.getGross('2026-10-27', 'T005')).toMatchObject({
       amount: 777,
       miles: 300,
+      trailer_id: '0007',
+      deadhead_miles: 20,
+      loaded_miles: 280,
+      pickup_date: '2026-10-27',
+      delivery_date: '2026-11-04',
       dispatcher_id: 'D2',
     });
     expect(await api.ctx.engine.restoreGrossIfEmpty()).toBe(0); // once per start
@@ -1118,7 +1222,15 @@ describe('snapshots and logs', () => {
     const { daily, engine } = api.ctx;
     expect(daily.checkDayChange()).toBeNull(); // first run only records the day
     const auth = await api.login('admin');
-    await patch(api, auth, 'T001', { status: 'ENROUTE' });
+    await patch(api, auth, 'T001', {
+      status: 'ENROUTE',
+      load: 'LD-Y',
+      trailer_id: '0020',
+      deadhead_miles: 45,
+      loaded_miles: 200,
+      pickup_date: '2026-11-06',
+      delivery_date: '2026-11-14',
+    });
     api.clock.now = Date.parse('2026-11-07T06:00:30Z'); // 00:00:30 CST on 7 Nov
     const snap = daily.checkDayChange();
     expect(snap).toMatchObject({ day: '2026-11-06', taken_late: false });
@@ -1130,7 +1242,8 @@ describe('snapshots and logs', () => {
     expect(ys?.rows[1]?.[1]?.v).toBe('Joshua Meuzelaar LLC');
     expect(ys?.rows[1]?.[5]?.f).toBe('=DATE(2026,11,6)');
     expect(ys?.rows[11]?.[1]?.v).toBe('Driver');
-    expect(api.fake.peek(IDS.board, "'Yesterday'!O13:O40").flat()).toContain('T001');
+    const row = api.fake.peek(IDS.board, "'Yesterday'!O13:W40").find((r) => r[0] === 'T001');
+    expect(row?.slice(4)).toEqual(['0020', 45, 200, '2026-11-06', '2026-11-14']);
     // A rerender (after a layout change) rewrites Yesterday without a second Snapshots row.
     const before = api.fake.peek(IDS.board, "'Snapshots'!A2:A400").length;
     setMeta(api.ctx.db, 'yesterday_rerender', '1');

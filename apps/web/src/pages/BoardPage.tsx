@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   can,
@@ -12,6 +12,7 @@ import {
   type TruckRow,
 } from '@jm/shared';
 import { GlassBoard } from '../components/GlassBoard';
+import { BoardLoadDialog } from '../components/LoadDetails';
 import { TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { useMe } from '../lib/auth';
@@ -44,6 +45,7 @@ function matches(r: TruckRow, q: string): boolean {
     r.phone,
     r.status,
     r.load,
+    r.trailer_id,
     r.eta_raw,
     r.origin,
     r.destination,
@@ -58,6 +60,7 @@ export function BoardPage() {
   const me = useMe();
   const live = useLive();
   const [params, setParams] = useSearchParams();
+  const [editingLoad, setEditingLoad] = useState<TruckRow | null>(null);
   const q = params.get('q') ?? '';
   const f = params.get('f') as keyof Counters | null;
   const group = params.get('group');
@@ -147,12 +150,14 @@ export function BoardPage() {
             flashes={live.flashes}
             remote={live.remote}
             onEdit={(t, field, v) => void live.editCell(t, field, v)}
+            onEditLoad={setEditingLoad}
             focusGroup={group}
             hideGross={!can(me.user.role, 'gross.view')}
             testId="board-grid"
           />
         </Suspense>
       </div>
+      {editingLoad && <BoardLoadDialog truck={editingLoad} onClose={() => setEditingLoad(null)} />}
     </>
   );
 }

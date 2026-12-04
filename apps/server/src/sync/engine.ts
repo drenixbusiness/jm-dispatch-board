@@ -10,9 +10,11 @@
  */
 import {
   businessDay,
+  checkLoadDetails,
   formatPhone,
   joinDrivers,
   logTimes,
+  LOAD_DETAIL_FIELDS,
   parseEta,
   parseMoney,
   type EventRow,
@@ -46,6 +48,8 @@ import {
   TABS,
   TODAY_COLS,
   TODAY_FIRST_DATA_ROW,
+  TODAY_HEADER_LABELS,
+  TODAY_HEADER_ROW,
   TODAY_MAX_ROW,
   TODAY_WIDTH,
   TODAY_WORKING_COLS,
@@ -154,6 +158,9 @@ export function cellValueOf(row: TruckRow, col: TodayCol): CellValue | null {
   switch (col) {
     case 'total':
       return row.total;
+    case 'deadhead_miles':
+    case 'loaded_miles':
+      return row[col] ?? null;
     case 'version':
       return row.version;
     default: {
@@ -384,7 +391,7 @@ export class SyncEngine {
         this.client.spreadsheets.values.batchGet({
           spreadsheetId: this.ids.board,
           ranges: [
-            `${q(TABS.today)}!A1:R${TODAY_MAX_ROW}`,
+            `${q(TABS.today)}!1:${TODAY_MAX_ROW}`,
             q(TABS.statuses),
             q(TABS.trucks),
             q(TABS.drivers),
@@ -532,6 +539,9 @@ export class SyncEngine {
     const st = this.state;
     const trucksById = new Map(st.ref.trucks.filter((t) => t.active).map((t) => [t.truck_id, t]));
     const { rows, invalid } = parseToday(grid, TODAY_FIRST_DATA_ROW);
+    const hasLoadColumns =
+      grid[TODAY_HEADER_ROW - 1]?.[TODAY_COLS.trailer_id] ===
+      TODAY_HEADER_LABELS[TODAY_COLS.trailer_id];
     for (const bad of invalid) {
       this.alerts.raise(
         'SYNC-007',
@@ -587,10 +597,11 @@ export class SyncEngine {
       seen.add(r.truck_id);
       const existing = st.rows.get(r.truck_id);
       if (!existing || firstLoad) {
-        this.adoptRowFromSheet(r.truck_id, r.cells, truck.dispatcher_id, truck.sort_order);
+        const cells = hasLoadColumns ? r.cells : r.cells.slice(0, TODAY_COLS.trailer_id);
+        this.adoptRowFromSheet(r.truck_id, cells, truck.dispatcher_id, truck.sort_order);
         continue;
       }
-      this.detectManualEdits(existing, r.cells, now);
+      this.detectManualEdits(existing, r.cells, now, hasLoadColumns);
     }
 
     // Identity fields always come from Trucks/Drivers
@@ -646,6 +657,10 @@ export class SyncEngine {
     const etaRaw = canonical('eta_raw', get('eta_raw')) ?? '';
     const eta = parseEta(etaRaw, this.now());
     const prev = this.state.rows.get(id);
+    const deadhead = canonical('deadhead_miles', get('deadhead_miles'));
+    const loaded = canonical('loaded_miles', get('loaded_miles'));
+    const pickup = canonical('pickup_date', get('pickup_date')) || null;
+    const delivery = canonical('delivery_date', get('delivery_date')) || null;
     const row: TruckRow = {
       truck_id: id,
       driver: '',
@@ -654,6 +669,11 @@ export class SyncEngine {
       phone: '',
       status: canonical('status', get('status')) || 'UPCOMING',
       load: canonical('load', get('load')) ?? '',
+      trailer_id: canonical('trailer_id', get('trailer_id')) ?? '',
+      deadhead_miles: deadhead ? Number(deadhead) : null,
+      loaded_miles: deadhead && loaded ? Number(loaded) : null,
+      pickup_date: pickup,
+      delivery_date: pickup && delivery && delivery < pickup ? null : delivery,
       eta_raw: etaRaw,
       eta_utc: eta.eta_utc,
       eta_stop: eta.eta_stop,
@@ -747,9 +767,16 @@ export class SyncEngine {
    * manual edit: accept it (source=SHEET). If a board change for the same cell is still
    * pending, the Sheet wins and the pending change is dropped.
    */
-  private detectManualEdits(row: TruckRow, cells: CellValue[], now: Date): void {
-    const changes: { col: TodayCol; old: string; next: string; formula: boolean }[] = [];
+  private detectManualEdits(
+    row: TruckRow,
+    cells: CellValue[],
+    now: Date,
+    hasLoadColumns: boolean,
+  ): void {
+    let changes: { col: TodayCol; old: string; next: string; formula: boolean }[] = [];
+    const next = { ...row };
     for (const col of TODAY_WORKING_COLS) {
+      if (!hasLoadColumns && TODAY_COLS[col] >= TODAY_COLS.trailer_id) continue;
       const raw = cells[TODAY_COLS[col]];
       const sheetVal = canonical(col, raw);
       const synced = getSynced(this.db, row.truck_id, col) ?? canonicalOf(row, col);
@@ -757,7 +784,7 @@ export class SyncEngine {
         if (str(raw) !== '' && synced !== str(raw)) {
           this.alerts.raise(
             'SYNC-007',
-            `${row.truck_id} ${col}: invalid amount "${str(raw).slice(0, 30)}"`,
+            `${row.truck_id} ${col}: invalid value "${str(raw).slice(0, 30)}"`,
             `SYNC-007:val:${row.truck_id}:${col}`,
           );
           this.log.warn(
@@ -771,6 +798,25 @@ export class SyncEngine {
       if (col === 'status' && sheetVal === '') continue; // empty status: keep the board value
       if (sheetVal === synced) continue;
       changes.push({ col, old: canonicalOf(row, col), next: sheetVal, formula: isFormula(raw) });
+      this.applyField(next, col, sheetVal);
+    }
+    const loadError = hasLoadColumns
+      ? checkLoadDetails(row.load, next.load, next, {
+          trailer_id:
+            next.load !== row.load || changes.some((c) => c.col === 'trailer_id')
+              ? (canonical('trailer_id', cells[TODAY_COLS.trailer_id]) ?? '')
+              : undefined,
+        })
+      : null;
+    if (loadError) {
+      this.alerts.raise(
+        'SYNC-007',
+        `${row.truck_id}: ${loadError.code} (${loadError.field})`,
+        `SYNC-007:load:${row.truck_id}:${loadError.code}`,
+      );
+      changes = changes.filter(
+        (c) => c.col !== 'load' && !LOAD_DETAIL_FIELDS.some((f) => f === c.col),
+      );
     }
     if (changes.length === 0) return;
 
@@ -852,10 +898,19 @@ export class SyncEngine {
       }
       case 'status':
       case 'load':
+      case 'trailer_id':
       case 'origin':
       case 'destination':
       case 'notes':
         row[col] = value;
+        break;
+      case 'deadhead_miles':
+      case 'loaded_miles':
+        row[col] = value === '' ? null : Number(value);
+        break;
+      case 'pickup_date':
+      case 'delivery_date':
+        row[col] = value || null;
         break;
       default:
         break;
@@ -953,6 +1008,15 @@ export class SyncEngine {
     const grossAppends: string[] = [];
     if (grossRows.size > 0) {
       const grossId = this.sheetId(TABS.grossDaily);
+      if (!this.grossHeaderCurrent) {
+        requests.push({
+          updateCells: {
+            start: { sheetId: grossId, rowIndex: 0, columnIndex: 0 },
+            rows: [{ values: HEADERS.Gross_Daily.map(cellData) }],
+            fields: 'userEnteredValue',
+          },
+        });
+      }
       for (const [key, vals] of grossRows) {
         const row = this.grossRowMap.get(key);
         if (row !== undefined) {
@@ -1117,6 +1181,8 @@ export class SyncEngine {
         setMeta(this.db, 'events_rows', String(this.eventsRowEstimate));
       }
     })();
+    if (items.some((i) => i.payload.cells.some((c) => c.kind === 'gross')))
+      this.grossHeaderCurrent = true;
     if (grossAppends.length > 0) this.grossRowMapFresh = false;
     this.lastWriteAt = at;
     this.onGoogleSuccess();
@@ -1191,6 +1257,7 @@ export class SyncEngine {
     this.grossRowMapFresh = true;
   }
 
+  private grossHeaderCurrent = false;
   private grossRestoreChecked = false;
 
   /**
@@ -1207,15 +1274,17 @@ export class SyncEngine {
     const res = await this.call(
       this.client.spreadsheets.values.get({
         spreadsheetId: this.ids.board,
-        range: `${q(TABS.grossDaily)}!A:J`,
+        range: q(TABS.grossDaily),
         valueRenderOption: 'UNFORMATTED_VALUE',
       }),
       'gross restore',
     );
     const rows = parseGrossDaily((res.data.values ?? []) as CellValue[][]);
     const ins = this.db.prepare(
-      `INSERT OR REPLACE INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver)
-       VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver)`,
+      `INSERT OR REPLACE INTO gross_daily(work_day, truck_id, amount, miles, day_status, load_ref, updated_by, updated_at, dispatcher_id, driver,
+                                         trailer_id, deadhead_miles, loaded_miles, pickup_date, delivery_date)
+       VALUES(@work_day,@truck_id,@amount,@miles,@day_status,@load_ref,@updated_by,@updated_at,@dispatcher_id,@driver,
+              @trailer_id,@deadhead_miles,@loaded_miles,@pickup_date,@delivery_date)`,
     );
     this.db.transaction(() => rows.forEach((r) => ins.run(r)))();
     this.grossRestoreChecked = true;
@@ -1265,6 +1334,7 @@ export class SyncEngine {
       row[TODAY_COLS.phone] = formatPhone(r.phone);
       row[TODAY_COLS.status] = r.status;
       row[TODAY_COLS.load] = r.load;
+      for (const field of LOAD_DETAIL_FIELDS) row[TODAY_COLS[field]] = cellValueOf(r, field);
       row[TODAY_COLS.eta_raw] = r.eta_raw;
       row[TODAY_COLS.origin] = r.origin;
       row[TODAY_COLS.destination] = r.destination;

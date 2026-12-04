@@ -14,7 +14,14 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { BoardResponse, Mode, SyncStatus, TruckRow, WorkingField } from '@jm/shared';
+import type {
+  BoardResponse,
+  Mode,
+  SyncStatus,
+  TruckChangesInput,
+  TruckRow,
+  WorkingField,
+} from '@jm/shared';
 import { api, ApiError } from './api';
 import { takeEarlyBoard } from './boot';
 import { StreamClient } from './sse';
@@ -46,6 +53,7 @@ interface LiveCtx {
   /** Cells that should flash now (remote or conflict), key truck|field -> kind. */
   flashes: Map<string, { kind: 'remote' | 'conflict'; at: number }>;
   editCell: (truckId: string, field: WorkingField, value: string | number | null) => Promise<void>;
+  saveLoad: (truck: TruckRow, changes: TruckChangesInput) => Promise<void>;
   refetch: () => void;
 }
 
@@ -309,6 +317,36 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   );
 
   const mode = q.data?.mode ?? modeOverride ?? 'NORMAL';
+  const saveLoad = useCallback(
+    async (truck: TruckRow, changes: TruckChangesInput) => {
+      const truckId = truck.truck_id;
+      const request = (chains.current.get(truckId) ?? Promise.resolve()).then(async () => {
+        const res = await api<{ row: TruckRow }>(
+          'PATCH',
+          `/trucks/${encodeURIComponent(truckId)}/state`,
+          {
+            request_id: crypto.randomUUID(),
+            expected_version: truck.version,
+            changes,
+          },
+        );
+        replaceRow(res.row);
+      });
+      // Failed saves should leave the form open and must never block the next queued edit.
+      chains.current.set(
+        truckId,
+        request.catch(() => undefined),
+      );
+      try {
+        await request;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'VER-001' && e.body?.current)
+          replaceRow(e.body.current as TruckRow);
+        throw e;
+      }
+    },
+    [replaceRow],
+  );
   const value = useMemo<LiveCtx>(
     () => ({
       board: q.data,
@@ -322,9 +360,23 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       remote,
       flashes,
       editCell,
+      saveLoad,
       refetch: () => void q.refetch(),
     }),
-    [q.data, q.isLoading, q.error, connected, online, mode, cells, remote, flashes, editCell, q],
+    [
+      q.data,
+      q.isLoading,
+      q.error,
+      connected,
+      online,
+      mode,
+      cells,
+      remote,
+      flashes,
+      editCell,
+      saveLoad,
+      q,
+    ],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

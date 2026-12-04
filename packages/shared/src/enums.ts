@@ -25,6 +25,14 @@ export type DayStatus = (typeof DAY_STATUSES)[number];
 export const SHIFT_TEAMS = ['dispatch', 'update', 'afterhours'] as const;
 export type ShiftTeam = (typeof SHIFT_TEAMS)[number];
 
+export const LOAD_DETAIL_FIELDS = [
+  'trailer_id',
+  'deadhead_miles',
+  'loaded_miles',
+  'pickup_date',
+  'delivery_date',
+] as const;
+
 /** Today columns a person may edit (on the board, or by hand in SHEET mode). */
 export const WORKING_FIELDS = [
   'status',
@@ -34,6 +42,7 @@ export const WORKING_FIELDS = [
   'destination',
   'total',
   'notes',
+  ...LOAD_DETAIL_FIELDS,
 ] as const;
 export type WorkingField = (typeof WORKING_FIELDS)[number];
 
@@ -43,6 +52,7 @@ export type IdentityField = (typeof IDENTITY_FIELDS)[number];
 
 export const TEXT_LIMITS = {
   load: 60,
+  trailer_id: 60,
   eta_raw: 80,
   origin: 80,
   destination: 80,

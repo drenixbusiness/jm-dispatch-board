@@ -105,7 +105,7 @@ describe('setup + first read + rebuild', () => {
           .join('+'),
     );
     expect(sheet?.rows[3]?.[7]?.f).toBe('=COUNTA($F$13:$F$400)');
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v2');
+    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
     // Each dispatcher and UPCOMING title is merged across B..N, nothing else.
     expect(titleRows(h).length).toBeGreaterThanOrEqual(3);
     expect(mergedRows(h)).toEqual(titleRows(h));
@@ -136,7 +136,7 @@ describe('setup + first read + rebuild', () => {
     expect(h.engine.needsRebuild).toBe(false); // every truck was found
     expect(h.alerts.hasOpen('SYNC-007')).toBe(false);
     expect(await h.engine.rebuildToday('layout')).toBe(true);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v2');
+    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
     expect(getMeta(h.db, 'yesterday_rerender')).toBe('1');
     expect(h.fake.peek(IDS.board, "'Today'!A13:A40").flat().filter(Boolean)).toHaveLength(0);
     expect(rowOf(h, 'T001')).toBeGreaterThanOrEqual(14);
@@ -168,7 +168,7 @@ describe('setup + first read + rebuild', () => {
       titleRows(h).flatMap((r) => [r, r]),
     );
     expect(mergedRows(h)).toEqual(titleRows(h));
-    expect(today?.conditionalFormats).toHaveLength(0); // the colors come with the dropdown
+    expect(today?.conditionalFormats).toHaveLength(1); // the date warning is separate from the dropdown colors
     expect(h.fake.peek(IDS.board, "'validation'!A1:A2")).toEqual([['RE-UPDATE'], ['LOAD ISSUE']]);
     // Dispatch is text, as in the original's dropdown ("1".."8").
     expect(todayCell(h, 'T001', 'N')).toMatch(/^\d+$/);
@@ -178,13 +178,13 @@ describe('setup + first read + rebuild', () => {
   it('applies the layout again when an older release wrote the earlier one (after a rollback)', async () => {
     const h = await makeHarness();
     toEarlierLayout(h);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v2'); // the database still says "applied"
+    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3'); // the database still says "applied"
     h.engine.needsRebuild = false;
     expect(await h.engine.readOnce()).toBe(true);
     expect(h.engine.needsRebuild).toBe(true);
     expect(getMeta(h.db, 'sheet_layout')).toBe('');
     expect(await h.engine.rebuildToday('layout')).toBe(true);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v2');
+    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
     expect(getMeta(h.db, 'yesterday_rerender')).toBe('1');
     expect(h.fake.peek(IDS.board, "'Today'!A1:A400").flat().filter(Boolean)).toHaveLength(0);
     expect(mergedRows(h)).toEqual(titleRows(h));
@@ -195,8 +195,8 @@ describe('outbox flush', () => {
   it('coalesces several changes of one cell into one batchUpdate with every Events row', async () => {
     const h = await makeHarness();
     patch(h, 'T001', { status: 'READY' });
-    patch(h, 'T001', { status: 'ENROUTE', load: '123456' });
-    expect(pendingCount(h.db)).toBe(3);
+    patch(h, 'T001', { status: 'ENROUTE', load: '123456', trailer_id: 'TR-1' });
+    expect(pendingCount(h.db)).toBe(4);
     h.fake.calls = [];
     expect(await h.engine.flushOnce()).toBe('ok');
     const writes = h.fake.calls.filter((c) => c.type === 'write');
@@ -205,7 +205,7 @@ describe('outbox flush', () => {
     expect(todayCell(h, 'T001', 'F')).toBe('ENROUTE');
     expect(todayCell(h, 'T001', 'G')).toBe('123456');
     expect(todayCell(h, 'T001', 'P')).toBe(2);
-    expect(eventsRows(h)).toHaveLength(3);
+    expect(eventsRows(h)).toHaveLength(4);
     expect(pendingCount(h.db)).toBe(0);
   });
 
@@ -331,14 +331,26 @@ describe('manual edits (reader)', () => {
     h.bus.subscribe((e) => seen.push(e.type));
     h.fake.humanEdit(IDS.board, 'Today', `G${rowOf(h, 'T004')}`, 'LD-777');
     await h.engine.readOnce();
+    expect(h.state.rows.get('T004')?.load).not.toBe('LD-777');
+    h.fake.humanEdit(IDS.board, 'Today', `S${rowOf(h, 'T004')}`, 'TR-777');
+    h.fake.humanEdit(IDS.board, 'Today', `U${rowOf(h, 'T004')}`, 500);
+    await h.engine.readOnce();
+    expect(h.state.rows.get('T004')?.loaded_miles ?? null).toBeNull();
+    h.fake.humanEdit(IDS.board, 'Today', `T${rowOf(h, 'T004')}`, 0);
+    await h.engine.readOnce();
     const row = h.state.rows.get('T004');
-    expect(row?.load).toBe('LD-777');
+    expect(row).toMatchObject({
+      load: 'LD-777',
+      trailer_id: 'TR-777',
+      deadhead_miles: 0,
+      loaded_miles: 500,
+    });
     expect(row?.version).toBe(1);
     expect(row?.updated_by).toBe('sheet');
     expect(seen).toContain('truck.updated');
     await h.engine.flushOnce();
     const ev = eventsRows(h);
-    expect(ev).toHaveLength(1);
+    expect(ev).toHaveLength(4);
     expect(ev[0]?.[10]).toBe('SHEET');
     expect(todayCell(h, 'T004', 'P')).toBe(1);
   });
@@ -423,7 +435,7 @@ describe('restart', () => {
   it('with a non-empty outbox: pending changes survive and are written; the Sheet does not overwrite them', async () => {
     const file = tmpDbFile();
     const h = await makeHarness({ dbFile: file });
-    patch(h, 'T001', { status: 'DISPATCHED', load: 'L-1' });
+    patch(h, 'T001', { status: 'DISPATCHED', load: 'L-1', trailer_id: 'TR-1' });
     h.db.close();
 
     const db2 = openDb(file);
@@ -434,7 +446,7 @@ describe('restart', () => {
     expect(e2.state.rows.get('T001')?.status).toBe('DISPATCHED');
     expect(await e2.engine.flushOnce()).toBe('ok');
     expect(todayCell(h, 'T001', 'F')).toBe('DISPATCHED');
-    expect(eventsRows(h)).toHaveLength(2);
+    expect(eventsRows(h)).toHaveLength(3);
   });
 
   it('with lost SQLite: the Sheet is the full truth', async () => {

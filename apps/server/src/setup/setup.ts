@@ -271,7 +271,7 @@ export async function setupBoard(
   const yesterday = tabs.get(TABS.yesterday);
   const validation = tabs.get(TABS.validation);
 
-  // A Today/Yesterday copied from an older sheet may be narrower than the board's A..R layout.
+  // A Today/Yesterday copied from an older sheet may be narrower than the board's layout.
   for (const sh of [today, yesterday]) {
     if (sh && sh.columnCount > 0 && sh.columnCount < TODAY_WIDTH) {
       content.push({
@@ -281,7 +281,7 @@ export async function setupBoard(
           length: TODAY_WIDTH - sh.columnCount,
         },
       });
-      out(`${sh.title}: ${TODAY_WIDTH - sh.columnCount} column(s) added (board layout is A..R)`);
+      out(`${sh.title}: ${TODAY_WIDTH - sh.columnCount} column(s) added`);
     }
   }
 
@@ -461,6 +461,7 @@ export async function applyProtections(
       for (const [a, b] of [
         [TODAY_COLS.status, TODAY_COLS.total],
         [TODAY_COLS.notes, TODAY_COLS.notes],
+        [TODAY_COLS.trailer_id, TODAY_COLS.delivery_date],
       ] as const) {
         reqs.push({
           addProtectedRange: {

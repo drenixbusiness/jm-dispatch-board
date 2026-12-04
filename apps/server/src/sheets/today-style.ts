@@ -13,10 +13,11 @@
  * the dropdowns with their colors, which the API can neither read nor write. Without it (tests,
  * a new install) they build the same look by hand, with the status colors as conditional formats.
  */
-import { STATUSES } from '@jm/shared';
+import { MAX_LOAD_DAYS, STATUSES } from '@jm/shared';
 import type { CellValue, Schema$CellData, Schema$Request } from './client.js';
 import {
   q,
+  colLetter,
   TABS,
   TODAY_COLS,
   TODAY_FIRST_DATA_ROW,
@@ -282,7 +283,7 @@ export function staticLayout(
   );
   r.push({
     updateDimensionProperties: {
-      range: { sheetId: id, dimension: 'COLUMNS', startIndex: C.truck_id, endIndex: TODAY_WIDTH },
+      range: { sheetId: id, dimension: 'COLUMNS', startIndex: C.truck_id, endIndex: C.trailer_id },
       properties: { hiddenByUser: true },
       fields: 'hiddenByUser',
     },
@@ -300,6 +301,58 @@ export function staticLayout(
   rows(1, 2, 35);
   rows(HEAD_ROWS, TODAY_HEADER_ROW, 30);
   rows(TODAY_HEADER_ROW, TODAY_MAX_ROW, 35);
+
+  const loadColumns = range(id, HEAD_ROWS, TODAY_HEADER_ROW, C.trailer_id, TODAY_WIDTH);
+  const loadRows = range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.trailer_id, TODAY_WIDTH);
+  r.push(
+    {
+      updateDimensionProperties: {
+        range: {
+          sheetId: id,
+          dimension: 'COLUMNS',
+          startIndex: C.trailer_id,
+          endIndex: TODAY_WIDTH,
+        },
+        properties: { pixelSize: 135, hiddenByUser: false },
+        fields: 'pixelSize,hiddenByUser',
+      },
+    },
+    repeat(range(id, 0, HEAD_ROWS, C.trailer_id, TODAY_WIDTH), block()),
+    repeat(loadColumns, {
+      ...block(),
+      backgroundColor: rgb(SHEET_COLORS.title),
+      borders: {},
+    }),
+    repeat(loadRows, { ...truckCell(C.load), numberFormat: TEXT }),
+    repeat(range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.deadhead_miles, C.pickup_date), {
+      ...truckCell(C.load),
+      numberFormat: { type: 'NUMBER', pattern: '0' },
+    }),
+  );
+  const pickup = `$${colLetter(C.pickup_date)}${TODAY_FIRST_DATA_ROW}`;
+  const delivery = `$${colLetter(C.delivery_date)}${TODAY_FIRST_DATA_ROW}`;
+  r.push({
+    addConditionalFormatRule: {
+      index: 0,
+      rule: {
+        ranges: [range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.pickup_date, TODAY_WIDTH)],
+        booleanRule: {
+          condition: {
+            type: 'CUSTOM_FORMULA',
+            values: [
+              {
+                userEnteredValue: `=IFERROR(DATEVALUE(${delivery})-DATEVALUE(${pickup})>${MAX_LOAD_DAYS},FALSE)`,
+              },
+            ],
+          },
+          format: {
+            backgroundColor: rgb('#fce8e6'),
+            textFormat: { foregroundColor: rgb('#a50e0e'), bold: true },
+          },
+        },
+      },
+    },
+  });
 
   if (style !== undefined) {
     // The original's own look: its rows 1-12 as they are, its truck row on every row below
@@ -422,7 +475,7 @@ export function statusValidation(id: number): Schema$Request {
   };
 }
 
-/** Filter buttons on the title row. B..R, so a sort keeps each truck's key with its row. */
+/** Filter buttons on the title row, including keys and load details so they sort together. */
 function basicFilter(id: number): Schema$Request {
   return {
     setBasicFilter: {

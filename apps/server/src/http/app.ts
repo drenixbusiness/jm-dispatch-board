@@ -60,7 +60,9 @@ function zodCode(err: ZodError): { code: ErrorCode; field?: string; max?: number
   const field = path[path.length - 1];
   if (issue?.code === 'unrecognized_keys') return { code: 'PERM-001', field: issue.keys?.[0] };
   if (path.includes('status')) return { code: 'VAL-001', field: 'status' };
-  if (path.some((p) => ['total', 'amount', 'miles'].includes(p))) return { code: 'VAL-003', field };
+  if (field === 'total' || field === 'amount') return { code: 'VAL-003', field };
+  if (field === 'deadhead_miles' || field === 'loaded_miles') return { code: 'VAL-008', field };
+  if (field === 'pickup_date' || field === 'delivery_date') return { code: 'VAL-007', field };
   if (issue?.code === 'too_big' && typeof (issue as { maximum?: unknown }).maximum === 'number') {
     return { code: 'VAL-002', field, max: Number((issue as { maximum: number }).maximum) };
   }

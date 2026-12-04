@@ -1,8 +1,8 @@
 /**
- * Weekly Gross (Mon-Sun, Central). Per truck and day: amount, miles or a day status, load ref.
- * Everyone sees every group. A dispatcher changes only the drivers of their own group, and only
+ * Weekly Gross (Mon-Sun, Central). Per truck and day: amount, day status, and load details.
+ * A dispatcher sees and changes only the drivers of their own group, and edits only
  * in the current week (past weeks are closed and archived). Admin and CEO change any week.
- * Update and afterhours only look. Last write wins; every change is an Events row.
+ * Last write wins; every change is an Events row.
  *
  * Desktop: one grid for the week (sticky header row and driver column). Phones: one day at a
  * time, a card per truck with large fields.
@@ -27,6 +27,8 @@ import {
   type GrossWeekResponse,
 } from '@jm/shared';
 import { GroupTitle, useViewWidth } from '../components/GroupTitle';
+import { LoadSummary } from '../components/LoadDetails';
+import { LoadDetailsDialog } from '../components/LoadDetailsDialog';
 import { Select, type SelectOption } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
@@ -147,7 +149,7 @@ function DayStatusSelect({
 
 /** Read-only view of one day (amount, miles and status, load). */
 function DayView({ e }: { e: GrossDaily | undefined }) {
-  if (!e || (e.amount === null && e.miles === null && !e.day_status && !e.load_ref))
+  if (!e)
     return (
       <span className="block pt-1 text-center text-faint" aria-label="No entry">
         ·
@@ -167,9 +169,9 @@ function DayView({ e }: { e: GrossDaily | undefined }) {
           </span>
         )}
       </span>
-      {e.load_ref && (
-        <span className="mono truncate text-right text-[11px] text-muted" title={e.load_ref}>
-          {e.load_ref}
+      {(e.load_ref || e.trailer_id || e.pickup_date || e.delivery_date) && (
+        <span className="mono flex justify-end text-[11px] text-muted">
+          <LoadSummary data={{ ...e, load: e.load_ref }} compact />
         </span>
       )}
     </div>
@@ -283,6 +285,11 @@ export function GrossPage() {
   const closed = week < thisMonday;
   // Phones show one day: today in the current week, Monday otherwise.
   const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const [editingLoad, setEditingLoad] = useState<{
+    day: string;
+    truck: string;
+    unit: string;
+  } | null>(null);
   // Driver and truck columns turn frosted only while the grid is scrolled sideways.
   const [scrolledX, setScrolledX] = useState(false);
   const viewRef = useViewWidth();
@@ -294,26 +301,24 @@ export function GrossPage() {
         : week;
 
   const save = async (d: string, truck: string, body: Record<string, unknown>) => {
-    try {
-      const row = await api<GrossDaily>('PUT', `/gross/${d}/${truck}`, {
-        request_id: crypto.randomUUID(),
-        ...body,
-      });
-      qc.setQueryData<GrossWeekResponse>(['gross', week], (w) =>
-        w
-          ? {
-              ...w,
-              entries: [
-                ...w.entries.filter((e) => !(e.work_day === d && e.truck_id === truck)),
-                row,
-              ],
-            }
-          : w,
-      );
-      void qc.invalidateQueries({ queryKey: ['gross', week] });
-    } catch (e) {
-      toast({ title: 'Not saved', description: errorText(e), tone: 'error' });
-    }
+    const row = await api<GrossDaily>('PUT', `/gross/${d}/${truck}`, {
+      request_id: crypto.randomUUID(),
+      ...body,
+    });
+    qc.setQueryData<GrossWeekResponse>(['gross', week], (w) =>
+      w
+        ? {
+            ...w,
+            entries: [...w.entries.filter((e) => !(e.work_day === d && e.truck_id === truck)), row],
+          }
+        : w,
+    );
+    void qc.invalidateQueries({ queryKey: ['gross', week] });
+  };
+  const saveCell = (d: string, truck: string, body: Record<string, unknown>) => {
+    void save(d, truck, body).catch((e) =>
+      toast({ title: 'Not saved', description: errorText(e), tone: 'error' }),
+    );
   };
 
   const groups = useMemo(() => {
@@ -335,6 +340,32 @@ export function GrossPage() {
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const w = q.data;
   const entry = (d: string, t: string) => byKey.get(`${d}|${t}`);
+  const selectedEntry = editingLoad ? entry(editingLoad.day, editingLoad.truck) : undefined;
+  const loadButton = (
+    d: string,
+    t: { truck_id: string; unit: string },
+    e: GrossDaily | undefined,
+    big = false,
+  ) => (
+    <button
+      type="button"
+      aria-label={`Load details ${t.truck_id} ${d}`}
+      className={`btn btn-sm min-w-0 justify-start text-left ${big ? 'col-span-2 min-h-11' : 'w-full'}`}
+      onClick={() => setEditingLoad({ day: d, truck: t.truck_id, unit: t.unit })}
+    >
+      <LoadSummary data={{ ...e, load: e?.load_ref }} compact={!big} empty="Load details" />
+    </button>
+  );
+  const loadDialog = editingLoad && (
+    <LoadDetailsDialog
+      title={`Load details · Unit ${editingLoad.unit} · ${formatDayUS(editingLoad.day)}`}
+      data={{ ...selectedEntry, load: selectedEntry?.load_ref }}
+      onSave={async ({ load, ...details }) =>
+        save(editingLoad.day, editingLoad.truck, { ...details, load_ref: load })
+      }
+      onClose={() => setEditingLoad(null)}
+    />
+  );
   const canEdit = (dispatcherId: string | null) =>
     !offline && checkGrossEdit(user, dispatcherId, week, thisMonday) === null;
   const note = user.read_only
@@ -428,6 +459,7 @@ export function GrossPage() {
     return (
       <>
         {header}
+        {loadDialog}
         {noteBar}
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3" data-testid="gross-days">
           <div className="flex flex-col gap-3">
@@ -502,45 +534,27 @@ export function GrossPage() {
                                   ? ''
                                   : String(e.amount)
                               }
-                              onCommit={(v) => void save(day, t.truck_id, { amount: v })}
-                            />
-                            <GrossInput
-                              big
-                              num
-                              label={`Miles ${t.truck_id} ${day}`}
-                              placeholder="Miles"
-                              inputMode="numeric"
-                              value={
-                                e?.miles === null || e?.miles === undefined ? '' : String(e.miles)
-                              }
-                              onCommit={(v) => void save(day, t.truck_id, { miles: v })}
-                            />
-                            <GrossInput
-                              big
-                              label={`Load ${t.truck_id} ${day}`}
-                              placeholder="Load #"
-                              value={e?.load_ref ?? ''}
-                              onCommit={(v) => void save(day, t.truck_id, { load_ref: v })}
+                              onCommit={(v) => saveCell(day, t.truck_id, { amount: v })}
                             />
                             <DayStatusSelect
                               big
                               label={`Day status ${t.truck_id} ${day}`}
                               value={e?.day_status ?? null}
-                              onChange={(v) => void save(day, t.truck_id, { day_status: v })}
+                              onChange={(v) => saveCell(day, t.truck_id, { day_status: v })}
                             />
+                            {loadButton(day, t, e, true)}
                           </div>
                         ) : (
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-[12px] bg-[var(--seg)] px-3 py-2 text-[12.5px]">
                             <span className="text-muted">Amount</span>
                             <span className="mono text-right">{money(e?.amount) || '—'}</span>
-                            <span className="text-muted">Miles</span>
-                            <span className="mono text-right">{e?.miles ?? '—'}</span>
                             <span className="text-muted">Day status</span>
                             <span className="text-right">
                               {e?.day_status ? DAY_LABEL[e.day_status] : '—'}
                             </span>
-                            <span className="text-muted">Load</span>
-                            <span className="mono truncate text-right">{e?.load_ref || '—'}</span>
+                            <div className="col-span-2">
+                              <LoadSummary data={{ ...e, load: e?.load_ref }} />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -557,6 +571,7 @@ export function GrossPage() {
   return (
     <>
       {header}
+      {loadDialog}
       {noteBar}
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 sm:px-6 sm:pb-6">
         <WeekStats s={w.stats} plan={w.plan_reach} />
@@ -643,33 +658,28 @@ export function GrossPage() {
                                     ? ''
                                     : String(e.amount)
                                 }
-                                onCommit={(v) => void save(d, t.truck_id, { amount: v })}
+                                onCommit={(v) => saveCell(d, t.truck_id, { amount: v })}
                               />
                               <div className="flex gap-1">
-                                <GrossInput
-                                  label={`Miles ${t.truck_id} ${d}`}
-                                  num
-                                  placeholder="mi"
-                                  inputMode="numeric"
-                                  value={
-                                    e?.miles === null || e?.miles === undefined
-                                      ? ''
-                                      : String(e.miles)
-                                  }
-                                  onCommit={(v) => void save(d, t.truck_id, { miles: v })}
-                                />
+                                {typeof e?.miles === 'number' && (
+                                  <span
+                                    className="mono self-center whitespace-nowrap px-1 text-[11px] text-muted"
+                                    title={
+                                      typeof e.deadhead_miles === 'number'
+                                        ? `${e.deadhead_miles} deadhead mi${typeof e.loaded_miles === 'number' ? ` + ${e.loaded_miles} loaded mi` : ''}`
+                                        : 'Total miles'
+                                    }
+                                  >
+                                    {e.miles} mi
+                                  </span>
+                                )}
                                 <DayStatusSelect
                                   label={`Day status ${t.truck_id} ${d}`}
                                   value={e?.day_status ?? null}
-                                  onChange={(v) => void save(d, t.truck_id, { day_status: v })}
+                                  onChange={(v) => saveCell(d, t.truck_id, { day_status: v })}
                                 />
                               </div>
-                              <GrossInput
-                                label={`Load ${t.truck_id} ${d}`}
-                                placeholder="load #"
-                                value={e?.load_ref ?? ''}
-                                onCommit={(v) => void save(d, t.truck_id, { load_ref: v })}
-                              />
+                              {loadButton(d, t, e)}
                             </div>
                           </td>
                         );

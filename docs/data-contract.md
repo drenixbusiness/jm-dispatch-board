@@ -18,13 +18,13 @@ Visible: `Today`, `Yesterday`, `Gross`, `validation`. Technical: `Trucks`, `Driv
 
 | Col        | Name           | Notes                                                                  |
 | ---------- | -------------- | ---------------------------------------------------------------------- |
-| A (hidden) | truck_id       | key                                                                    |
+| A          | Teal strip     | no values                                                              |
 | B          | Driver         | team drivers joined with " & "                                         |
 | C          | Unit           | text                                                                   |
 | D          | EQ             | text                                                                   |
 | E          | Phone Number   |                                                                        |
 | F          | Status         | dropdown from Statuses, colored                                        |
-| G          | Load           | text, max 60; may hold two numbers                                     |
+| G          | Load           | Load ID as text, max 60                                                |
 | H          | ETA            | text, max 80                                                           |
 | I          | Origin         | max 80                                                                 |
 | J          | Destination    | max 80                                                                 |
@@ -32,15 +32,21 @@ Visible: `Today`, `Yesterday`, `Gross`, `validation`. Technical: `Trucks`, `Driv
 | L          | Plan Reach     | computed: Total minus Settings.plan_reach (8000); empty if Total empty |
 | M          | Notes          | max 200                                                                |
 | N          | Dispatch       | dispatcher sort number 1-7                                             |
+| O (hidden) | truck_id       | immutable key                                                          |
 | P (hidden) | version        |                                                                        |
 | Q (hidden) | updated_by     | username or `sheet`                                                    |
 | R (hidden) | updated_at_utc | ISO                                                                    |
+| S          | Trailer ID     | text, max 60, required for a new or changed Load ID                    |
+| T          | Deadhead Miles | whole number, including 0                                              |
+| U          | Loaded Miles   | whole number, requires Deadhead Miles                                  |
+| V          | Pickup Date    | ISO calendar date (YYYY-MM-DD)                                         |
+| W          | Delivery Date  | ISO calendar date, on or after pickup                                  |
 
-Header counters are **formulas** over column F using the Statuses groups (6.3). Rows with status `UPCOMING` belong to the UPCOMING section and have no dispatcher; a truck row's group is decided by `dispatcher_id`, not by its position. Column O and the old stray "q"/"W" marks are not migrated.
+Header counters are **formulas** over column F. Rows with status `UPCOMING` belong to the UPCOMING section. A truck row's group is decided by `dispatcher_id`. Pickup and delivery over seven calendar days apart display a red warning and can still be saved.
 
-**Yesterday**: same columns A-N, read-only, rendered from the last snapshot. **Snapshots**: `snap_day, truck_id, status, row_json, taken_late`, append-only.
+**Yesterday**: same columns A–W, read-only, rendered from the last snapshot. **Snapshots**: `snap_day, truck_id, status, row_json, taken_late`, append-only.
 
-**Gross**: weekly view. Per dispatcher group, per truck 3 rows: amount, miles or day status, load ref; columns Driver Name, Truck #, Mon-Sun, Total, Plan Reach; right side statistics block (Avg active trks, Total miles, Gross per active trks, RPM, No loads, home, Shop, Stuck, Load issue, Enroute, Vacation, Rest). Written by the board from `Gross_Daily`; never show #DIV/0! or #REF! (leave empty). Not editable by hand in SHEET mode.
+**Gross**: weekly view. Per dispatcher group, per truck 3 rows: amount, total miles or day status, load ref; columns Driver Name, Truck #, Mon-Sun, Total, Plan Reach; right side statistics block (Avg active trks, Total miles, Gross per active trks, RPM, No loads, home, Shop, Stuck, Load issue, Enroute, Vacation, Rest). Written by the board from `Gross_Daily`; never show #DIV/0! or #REF! (leave empty). Not editable by hand in SHEET mode. `Gross_Daily` stores the load details in K–O (`trailer_id`, `deadhead_miles`, `loaded_miles`, `pickup_date`, `delivery_date`). Total miles sum the mileage split when it exists, or retain the recorded total for older entries.
 
 **validation**: generated lists (statuses, dispatchers, months). Not edited by hand.
 

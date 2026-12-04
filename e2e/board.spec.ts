@@ -52,17 +52,43 @@ test('login, change a status with a hotkey, it reaches the Sheet', async ({ page
 
 test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
   await login(page, 'magnus');
-  await cell(page, 'T008', 'load').click();
-  await page.keyboard.press('Enter');
-  await page.keyboard.press('Control+A');
-  await page.keyboard.type('LD-777');
-  await page.keyboard.press('Enter');
+  const loadCell = cell(page, 'T008', 'load');
+  await loadCell.press('Enter');
+  const dialog = page.getByRole('dialog', { name: /Load details/ });
+  await dialog.getByLabel('Load ID', { exact: true }).fill('LD-777');
+  const trailer = dialog.getByLabel('Trailer ID', { exact: true });
+  const save = dialog.getByRole('button', { name: 'Save load details' });
+  await save.click();
+  await expect(trailer).toBeFocused();
+  await trailer.fill('0007');
+  const loaded = dialog.getByRole('textbox', { name: 'Loaded miles', exact: true });
+  await expect(loaded).toBeDisabled();
+  await dialog.getByRole('textbox', { name: 'Deadhead miles', exact: true }).fill('0');
+  await loaded.fill('410');
+  await dialog.getByLabel('Pickup date').fill('2026-10-30');
+  await dialog.getByLabel('Delivery date').fill('2026-11-06');
+  await expect(dialog.getByText(/over 7 days/)).toHaveCount(0);
+  await dialog.getByLabel('Delivery date').fill('2026-11-07');
+  await expect(dialog.getByText(/8 days from pickup to delivery/)).toBeVisible();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Load saved with a date warning' }),
+  ).toBeVisible();
   await expect(cell(page, 'T008', 'load')).toContainText('LD-777');
+  await expect(loadCell).toBeFocused();
   await page.keyboard.press('ArrowRight'); // ETA
   await page.keyboard.type('06 5 PM eta');
   await page.keyboard.press('Enter');
   await expect(cell(page, 'T008', 'eta_raw')).toContainText('06 5 PM eta');
   await expect.poll(() => sheetCell(page, 'T008', 'G')).toBe('LD-777');
+  await expect.poll(() => sheetCell(page, 'T008', 'S')).toBe('0007');
+  await expect.poll(() => sheetCell(page, 'T008', 'U')).toBe(410);
+  await loadCell.click();
+  await dialog.getByLabel('Delivery date').fill('2026-11-06');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(loadCell.getByText(/over 7 days/)).toHaveCount(0);
 });
 
 test('optimistic update, then rollback with the error code on failure', async ({ page }) => {
@@ -118,7 +144,7 @@ test('read-only by role: a dispatch user cannot edit another group', async ({ pa
   const other = cell(page, 'T002', 'load'); // FRANK's group
   await other.dblclick();
   await page.keyboard.press('Enter');
-  await expect(page.getByLabel('Load', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: /Load details/ })).toHaveCount(0);
   await expect(other).toHaveAttribute('aria-readonly', 'true');
 });
 
@@ -137,6 +163,9 @@ test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async 
   // A person edits the Sheet; the board ingests it.
   await user.request.post('/__test/today', {
     data: { truck_id: 'T005', col: 'G', value: 'typed in sheet' },
+  });
+  await user.request.post('/__test/today', {
+    data: { truck_id: 'T005', col: 'S', value: 'TR-005' },
   });
   await user.request.post('/__test/read');
   await expect(cell(user, 'T005', 'load')).toContainText('typed in sheet');
@@ -161,6 +190,19 @@ test('Gross: a dispatcher sees and edits only own drivers; updaters see no Gross
         (await page.request.get('/api/gross')).json().then((w) => JSON.stringify(w.entries)),
       )
       .toContain(text);
+  const editLoad = async (page: Page, truck: string, load: string) => {
+    await page
+      .getByRole('button', { name: new RegExp(`^Load details ${truck} `) })
+      .first()
+      .click();
+    const dialog = page.getByRole('dialog', { name: /Load details/ });
+    await dialog.getByLabel('Load ID', { exact: true }).fill(load);
+    await dialog.getByLabel('Trailer ID', { exact: true }).fill('TR-GROSS');
+    await dialog.getByRole('textbox', { name: 'Deadhead miles', exact: true }).fill('10');
+    await dialog.getByRole('textbox', { name: 'Loaded miles', exact: true }).fill('150');
+    await dialog.getByRole('button', { name: 'Save load details' }).click();
+    await expect(dialog).toHaveCount(0);
+  };
 
   // magnus (MAGNUS group: T001) edits his own truck; FRANK's T002 is not shown at all.
   const magnus = await open('magnus');
@@ -172,9 +214,7 @@ test('Gross: a dispatcher sees and edits only own drivers; updaters see no Gross
   const amount = magnus.locator('input[aria-label^="Amount T001"]').first();
   await amount.fill('1001');
   await amount.press('Enter');
-  const load = magnus.locator('input[aria-label^="Load T001"]').first();
-  await load.fill('LD-magnus');
-  await load.press('Enter');
+  await editLoad(magnus, 'T001', 'LD-magnus');
   await saved(magnus, 'LD-magnus');
   await expect(magnus.locator('input[aria-label^="Amount T002"]')).toHaveCount(0);
   await expect(magnus.locator('tr[data-truck="T002"]')).toHaveCount(0);
@@ -190,9 +230,7 @@ test('Gross: a dispatcher sees and edits only own drivers; updaters see no Gross
   // admin and CEO edit any group
   for (const u of ['admin', 'ceo']) {
     const page = await open(u);
-    const l = page.locator('input[aria-label^="Load T006"]').first();
-    await l.fill(`LD-${u}`);
-    await l.press('Enter');
+    await editLoad(page, 'T006', `LD-${u}`);
     await saved(page, `LD-${u}`);
   }
 });
@@ -295,6 +333,15 @@ test('phone: menu drawer, truck sheet, Gross by day; no sideways page scroll', a
   await page.locator('[data-testid="truck-list"] [data-truck="T001"]').click();
   await expect(page.getByTestId('truck-panel')).toBeVisible();
   await expect(page.getByTestId('truck-panel')).toHaveAttribute('role', 'dialog');
+  await page.getByRole('button', { name: 'Edit load details' }).tap();
+  const loadDialog = page.getByRole('dialog', { name: /Load details/ });
+  await expect(loadDialog).toBeVisible();
+  await expect(
+    loadDialog.getByRole('textbox', { name: 'Loaded miles', exact: true }),
+  ).toBeDisabled();
+  expect(await noSideScroll()).toBe(true);
+  await loadDialog.getByRole('button', { name: 'Cancel' }).tap();
+  await expect(loadDialog).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('truck-panel')).toHaveCount(0);
 

@@ -35,6 +35,7 @@ import { PHONE, useMedia, useSizeClass } from '../lib/media';
 import { useTheme } from '../lib/theme';
 import { initialsOf, titleCase, TopBar } from './Shell';
 import { StatusPill } from './StatusPill';
+import { BoardLoadDialog, LoadDateWarning, LoadSummary } from './LoadDetails';
 
 type Tab = 'all' | 'att' | 'roll' | 'ready' | 'off';
 const TABS: [Tab, string][] = [
@@ -47,7 +48,17 @@ const TABS: [Tab, string][] = [
 
 function matches(r: TruckRow, q: string): boolean {
   const s = q.toLowerCase();
-  return [r.driver, r.unit, r.load, r.origin, r.destination, r.notes, r.phone, r.status]
+  return [
+    r.driver,
+    r.unit,
+    r.load,
+    r.trailer_id,
+    r.origin,
+    r.destination,
+    r.notes,
+    r.phone,
+    r.status,
+  ]
     .join(' ')
     .toLowerCase()
     .includes(s);
@@ -151,7 +162,15 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
       const t = e.target as HTMLElement | null;
       const typing =
         t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
-      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        typing ||
+        e.defaultPrevented ||
+        document.querySelector('[data-load-editor]') ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      )
+        return;
       const s = stateRef.current;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -644,6 +663,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                         )}
                       </span>
                       {route && <span className="truncate text-[12.5px]">{route}</span>}
+                      <LoadDateWarning data={t} />
                     </div>
                   );
                 return (
@@ -666,8 +686,9 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
                     <span className="truncate text-[12.5px]" title={route}>
                       {route}
                     </span>
-                    <span className="mono truncate text-[11.5px] text-text-2">
-                      {t.eta_raw || '—'}
+                    <span className="mono flex min-w-0 items-center gap-1.5 text-[11.5px] text-text-2">
+                      <span className="truncate">{t.eta_raw || '—'}</span>
+                      <LoadDateWarning data={t} brief />
                     </span>
                     {wideList && (
                       <span className="truncate text-[12px] text-muted" title={t.notes}>
@@ -689,6 +710,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
 
       {selT && (
         <TruckPanel
+          key={selT.truck_id}
           t={selT}
           sheet={phone}
           group={
@@ -804,7 +826,7 @@ function TruckPanel({
 }) {
   const live = useLive();
   const [draft, setDraft] = useState<string | null>(null);
-  useEffect(() => setDraft(null), [t.truck_id]);
+  const [editingLoad, setEditingLoad] = useState(false);
   const statusOk = canEdit('status');
   const tile = 'flex min-w-0 flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5';
   const panel = (
@@ -842,7 +864,7 @@ function TruckPanel({
           <X size={14} />
         </button>
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-2">
         <span className={tile}>
           <span className="text-[11px] text-muted">Phone</span>
           {t.phone ? (
@@ -857,18 +879,22 @@ function TruckPanel({
           )}
         </span>
         <span className={tile}>
-          <span className="text-[11px] text-muted">Load</span>
-          <InlineEdit
-            t={t}
-            field="load"
-            label="Load"
-            value={t.load}
-            placeholder="No load"
-            className="mono truncate text-[12.5px] text-text"
-            disabled={!canEdit('load')}
-          />
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted">Load details</span>
+            {canEdit('load') && (
+              <button
+                type="button"
+                className="btn btn-sm max-sm:min-h-11"
+                onClick={() => setEditingLoad(true)}
+              >
+                Edit load details
+              </button>
+            )}
+          </span>
+          <LoadSummary data={t} />
         </span>
       </div>
+      {editingLoad && <BoardLoadDialog truck={t} onClose={() => setEditingLoad(false)} />}
       <div className="flex flex-col gap-2.5 rounded-[16px] bg-[var(--chip)] p-3.5">
         <span className="flex flex-col leading-[1.35]">
           <span className="text-[11px] text-muted">

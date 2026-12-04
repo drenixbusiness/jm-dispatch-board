@@ -6,10 +6,12 @@ import { TEXT_LIMITS } from '../enums.js';
 import type { ErrorCode } from '../errors.js';
 import type { TruckChangesInput } from '../schemas.js';
 import { isKnownStatus } from '../statuses.js';
+import type { LoadDetails } from '../types.js';
 import { parseEta } from './eta.js';
 import { cleanText, parseMiles, parseMoney } from './normalize.js';
+import { isValidDay } from './time.js';
 
-export interface NormalizedChanges {
+export interface NormalizedChanges extends Partial<LoadDetails> {
   status?: string;
   load?: string;
   eta_raw?: string;
@@ -42,7 +44,9 @@ export function validateTruckChanges(
   opts: { isActiveStatus?: (code: string) => boolean; now?: Date } = {},
 ): ValidationResult<NormalizedChanges> {
   const isActive = opts.isActiveStatus ?? isKnownStatus;
-  const out: NormalizedChanges = {};
+  const details = validateLoadDetails(input);
+  if (!details.ok) return details;
+  const out: NormalizedChanges = details.value;
   const warnings: ErrorCode[] = [];
 
   if (input.status !== undefined) {
@@ -74,29 +78,88 @@ export function validateTruckChanges(
   return { ok: true, value: out, warnings };
 }
 
-export interface NormalizedGross {
+type LoadDetailsInput = {
+  trailer_id?: string;
+  deadhead_miles?: string | number | null;
+  loaded_miles?: string | number | null;
+  pickup_date?: string | null;
+  delivery_date?: string | null;
+};
+
+function validateLoadDetails(input: LoadDetailsInput): ValidationResult<Partial<LoadDetails>> {
+  const out: Partial<LoadDetails> = {};
+  if (input.trailer_id !== undefined) {
+    const r = cleanLimited('trailer_id', input.trailer_id);
+    if (!r.ok) return { ok: false, code: 'VAL-002', field: 'trailer_id', max: r.max };
+    out.trailer_id = r.value;
+  }
+  for (const field of ['deadhead_miles', 'loaded_miles'] as const) {
+    if (input[field] === undefined) continue;
+    const m = parseMiles(input[field]);
+    if (!m.ok) return { ok: false, code: 'VAL-008', field };
+    out[field] = m.value;
+  }
+  for (const field of ['pickup_date', 'delivery_date'] as const) {
+    if (input[field] === undefined) continue;
+    const day = input[field] || null;
+    if (day && !isValidDay(day)) return { ok: false, code: 'VAL-007', field };
+    out[field] = day;
+  }
+  return { ok: true, value: out, warnings: [] };
+}
+
+/** Compare calendar days independently of time zones and DST. */
+export function loadSpanDays({
+  pickup_date,
+  delivery_date,
+}: Pick<Partial<LoadDetails>, 'pickup_date' | 'delivery_date'>): number | null {
+  if (!pickup_date || !delivery_date) return null;
+  const days = (Date.parse(delivery_date) - Date.parse(pickup_date)) / 86_400_000;
+  return Number.isFinite(days) ? days : null;
+}
+
+export const MAX_LOAD_DAYS = 7;
+
+/** Check the resulting row, including dependent fields omitted by a partial edit. */
+export function checkLoadDetails(
+  previousLoad: string,
+  load: string,
+  next: Partial<LoadDetails>,
+  changes: Partial<LoadDetails>,
+): { code: ErrorCode; field: keyof LoadDetails } | null {
+  // Older loads may have no trailer. Require the trailer when the load changes or is cleared.
+  if (load) {
+    const missingForNewLoad = load !== previousLoad && !changes.trailer_id;
+    const clearedForExistingLoad = changes.trailer_id !== undefined && !next.trailer_id;
+    if (missingForNewLoad || clearedForExistingLoad)
+      return { code: 'VAL-005', field: 'trailer_id' };
+  }
+  if (typeof next.loaded_miles === 'number' && typeof next.deadhead_miles !== 'number')
+    return { code: 'VAL-006', field: 'deadhead_miles' };
+  if ((loadSpanDays(next) ?? 0) < 0) return { code: 'VAL-007', field: 'delivery_date' };
+  return null;
+}
+
+export interface NormalizedGross extends Partial<LoadDetails> {
   amount?: number | null;
-  miles?: number | null;
   day_status?: string | null;
   load_ref?: string;
 }
 
-export function validateGross(input: {
-  amount?: string | number | null;
-  miles?: string | number | null;
-  day_status?: string | null;
-  load_ref?: string | null;
-}): ValidationResult<NormalizedGross> {
-  const out: NormalizedGross = {};
+export function validateGross(
+  input: LoadDetailsInput & {
+    amount?: string | number | null;
+    day_status?: string | null;
+    load_ref?: string | null;
+  },
+): ValidationResult<NormalizedGross> {
+  const details = validateLoadDetails(input);
+  if (!details.ok) return details;
+  const out: NormalizedGross = details.value;
   if (input.amount !== undefined) {
     const m = parseMoney(input.amount);
     if (!m.ok) return { ok: false, code: 'VAL-003', field: 'amount' };
     out.amount = m.value;
-  }
-  if (input.miles !== undefined) {
-    const m = parseMiles(input.miles);
-    if (!m.ok) return { ok: false, code: 'VAL-003', field: 'miles' };
-    out.miles = m.value;
   }
   if (input.day_status !== undefined) out.day_status = input.day_status;
   if (input.load_ref !== undefined) {

@@ -11,6 +11,14 @@ import { DAY_STATUSES, ROLES, SETTABLE_MODES, SHIFT_TEAMS, PASSWORD_MIN_LENGTH }
 const RAW_MAX = 2000;
 const rawText = z.string().max(RAW_MAX);
 const money = z.union([z.number(), z.string().max(40), z.null()]);
+const miles = z.union([z.number(), z.string().max(20), z.null()]);
+const loadDetails = {
+  trailer_id: rawText.optional(),
+  deadhead_miles: miles.optional(),
+  loaded_miles: miles.optional(),
+  pickup_date: z.string().max(10).nullable().optional(),
+  delivery_date: z.string().max(10).nullable().optional(),
+};
 
 export const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 
@@ -34,6 +42,7 @@ export const truckChangesSchema = z
   .object({
     status: z.string().max(40).optional(),
     load: rawText.optional(),
+    ...loadDetails,
     eta_raw: rawText.optional(),
     origin: rawText.optional(),
     destination: rawText.optional(),
@@ -57,7 +66,7 @@ export const grossPutSchema = z
   .object({
     request_id: z.uuid(),
     amount: money.optional(),
-    miles: z.union([z.number(), z.string().max(20), z.null()]).optional(),
+    ...loadDetails,
     day_status: z.enum(DAY_STATUSES).nullable().optional(),
     load_ref: rawText.nullable().optional(),
   })

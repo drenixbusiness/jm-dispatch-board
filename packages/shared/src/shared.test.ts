@@ -25,7 +25,7 @@ describe('status table', () => {
 
 describe('error table', () => {
   it('has every code from section 6.7', () => {
-    expect(Object.keys(ERRORS)).toHaveLength(30);
+    expect(Object.keys(ERRORS)).toHaveLength(34);
     for (const def of Object.values(ERRORS)) {
       expect(def.ui.length).toBeGreaterThan(0);
       expect(def.uz.length).toBeGreaterThan(0);

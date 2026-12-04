@@ -104,6 +104,30 @@ export const ERRORS = {
     ui: 'Truck not found.',
     uz: 'Mashina (truck_id) topilmadi yoki arxivlangan.',
   },
+  'VAL-005': {
+    http: 422,
+    kind: 'http',
+    ui: 'Enter a trailer ID for this load.',
+    uz: 'Yuk uchun treyler ID kiriting.',
+  },
+  'VAL-006': {
+    http: 422,
+    kind: 'http',
+    ui: 'Enter deadhead miles before loaded miles. Enter 0 if there were none.',
+    uz: 'Loaded miles oldidan deadhead miles kiriting. Bo‘lmasa, 0 kiriting.',
+  },
+  'VAL-007': {
+    http: 422,
+    kind: 'http',
+    ui: 'Enter a valid date. Delivery must be on or after pickup.',
+    uz: 'To‘g‘ri sana kiriting. Yetkazish sanasi yuk olish sanasidan oldin bo‘lmasin.',
+  },
+  'VAL-008': {
+    http: 422,
+    kind: 'http',
+    ui: 'Enter miles as a whole number from 0 to 999999.',
+    uz: 'Milni 0 dan 999999 gacha butun son bilan kiriting.',
+  },
   'VER-001': {
     http: 409,
     kind: 'http',

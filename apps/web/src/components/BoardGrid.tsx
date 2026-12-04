@@ -33,6 +33,7 @@ import {
 } from '@jm/shared';
 import { cellKey, type CellUi, type RemoteMark } from '../lib/live';
 import { GroupTitle, useViewWidth } from './GroupTitle';
+import { LoadSummary } from './LoadDetails';
 import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
 
@@ -99,6 +100,7 @@ export interface GridProps {
   flashes?: Map<string, { kind: 'remote' | 'conflict'; at: number }>;
   remote?: Map<string, RemoteMark>;
   onEdit?: (truckId: string, field: WorkingField, value: string | number | null) => void;
+  onEditLoad?: (row: TruckRow) => void;
   /** Group ids that must be expanded (e.g. sidebar jump). */
   focusGroup?: string | null;
   testId?: string;
@@ -130,6 +132,8 @@ function display(r: TruckRow, key: ColKey, plan: number, groups: GroupHeader[]):
       return groups.find((g) => g.dispatcher_id === r.dispatcher_id)?.sort_order ?? '';
     case 'status':
       return <StatusPill code={r.status} />;
+    case 'load':
+      return <LoadSummary data={r} compact />;
     default:
       return String((r as unknown as Record<string, unknown>)[key] ?? '');
   }
@@ -249,6 +253,10 @@ export function BoardGrid(p: GridProps) {
     const r = flat[rowIdx];
     const c = cols[colIdx];
     if (!r || !c || !isEditable(r, c)) return;
+    if (c.key === 'load') {
+      p.onEditLoad?.(r);
+      return;
+    }
     if (c.key === 'status') {
       setMenuFor(rowIdx);
       return;
@@ -502,7 +510,10 @@ export function BoardGrid(p: GridProps) {
                                 }
                                 onFocus={() => setFocus({ row: rowIdx, col: colIdx })}
                                 onDoubleClick={() => startEdit(rowIdx, colIdx)}
-                                onClick={() => c.key === 'status' && editable && setMenuFor(rowIdx)}
+                                onClick={() => {
+                                  if (editable && (c.key === 'status' || c.key === 'load'))
+                                    startEdit(rowIdx, colIdx);
+                                }}
                                 onKeyDown={(e) => onCellKey(e, rowIdx, colIdx)}
                               >
                                 {content}

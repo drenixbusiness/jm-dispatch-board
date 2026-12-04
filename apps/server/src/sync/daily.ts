@@ -14,6 +14,7 @@ import {
   formatPhone,
   archiveTabName,
   grossStats,
+  LOAD_DETAIL_FIELDS,
   mondayOf,
   parseDay,
   zonedToUtc,
@@ -48,7 +49,7 @@ import {
   toCellData,
   type GridCell,
 } from '../sheets/today-style.js';
-import type { SyncEngine } from './engine.js';
+import { cellValueOf, type SyncEngine } from './engine.js';
 
 /** How often the Gross archive spreadsheet is read again. */
 const ARCHIVE_READ_EVERY_MS = 15 * 60_000;
@@ -287,6 +288,7 @@ export class DailyJobs {
       x[C.phone] = formatPhone(r.phone);
       x[C.status] = r.status;
       x[C.load] = r.load;
+      for (const field of LOAD_DETAIL_FIELDS) x[C[field]] = cellValueOf(r, field);
       x[C.eta_raw] = r.eta_raw;
       x[C.origin] = r.origin;
       x[C.destination] = r.destination;

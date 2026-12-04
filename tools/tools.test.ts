@@ -92,8 +92,8 @@ describe('setup-sheets', () => {
     expect([14, 15, 16, 17].every((c) => today?.hiddenCols.has(c))).toBe(true);
     expect(today?.hiddenCols.has(0)).toBe(false);
     // One color rule per status that has a color in the original dropdown (15 of 17).
-    expect(today?.conditionalFormats).toHaveLength(15);
-    expect(today?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(2);
+    expect(today?.conditionalFormats).toHaveLength(16);
+    expect(today?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(3);
     expect(today?.protectedRanges.filter((p) => !p.warningOnly).length).toBeGreaterThanOrEqual(5);
     expect(fake.peekSheet(B, 'Yesterday')?.protectedRanges).toHaveLength(1);
   });
@@ -107,9 +107,9 @@ describe('setup-sheets', () => {
     expect(fake.tabTitles(B)).toEqual([...BOARD_TAB_ORDER]);
     expect(fake.peek(B, "'Trucks'!A2")[0]?.[0]).toBe('T001');
     expect(fake.peek(B, "'Settings'!B3")[0]?.[0]).toBe('9000');
-    expect(fake.peekSheet(B, 'Today')?.conditionalFormats).toHaveLength(15);
+    expect(fake.peekSheet(B, 'Today')?.conditionalFormats).toHaveLength(16);
     expect(fake.peekSheet(B, 'Today')?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(
-      2,
+      3,
     );
   });
 
@@ -182,7 +182,7 @@ describe('setup-sheets', () => {
         expect(pastes).toContain(`style ${from} > ${to} ${type}`);
     expect(today?.merges).toEqual([{ r0: 12, r1: 13, c0: 1, c1: 14 }]);
     // No hand-made color rules and no API dropdown: both come with the pasted dropdown.
-    expect(today?.conditionalFormats).toHaveLength(0);
+    expect(today?.conditionalFormats).toHaveLength(1);
     expect(apiRules()).toBe(rulesBefore);
     expect(style?.protectedRanges.some((p) => p.description?.includes('Today style'))).toBe(true);
     // As in the original sheet, the status list starts at A1 (the dropdown reads A1:A20).
@@ -240,14 +240,14 @@ describe('setup-sheets', () => {
       spreadsheetId: B,
       requestBody: {
         valueInputOption: 'RAW',
-        data: [{ range: "'Gross_Daily'!A1:J1", values: [[...oldGross, '', '']] }],
+        data: [{ range: "'Gross_Daily'!A1:O1", values: [[...oldGross, ...Array(7).fill('')]] }],
       },
     });
     await setupUsers(fake, U, OPTS, out);
     await setupBoard(fake, B, OPTS, out);
     expect(fake.peek(U, "'Users'!A1:L1")[0]?.slice(10)).toEqual(['dispatcher_ids', 'read_only']);
     expect(fake.peek(U, "'Users'!A2:B2")[0]).toEqual(['U001', 'x']);
-    expect(fake.peek(B, "'Gross_Daily'!A1:J1")[0]?.slice(8)).toEqual(['dispatcher_id', 'driver']);
+    expect(fake.peek(B, "'Gross_Daily'!A1:O1")[0]).toEqual(HEADERS.Gross_Daily);
     expect(lines.filter((l) => l.includes('header extended'))).toHaveLength(2);
     expect(isOlderHeader(['a', 'b'], ['a', 'b', 'c'])).toBe(true);
     expect(isOlderHeader(['a', 'x'], ['a', 'b', 'c'])).toBe(false);
@@ -357,7 +357,7 @@ describe('sheet-mode', () => {
     await setSheetMode(fake, B, false, opts, out);
     expect(fake.peek(B, "'Settings'!A2:B2")[0]).toEqual(['mode', 'NORMAL']);
     expect(fake.peekSheet(B, 'Today')?.protectedRanges.filter((p) => p.warningOnly)).toHaveLength(
-      2,
+      3,
     );
   });
 

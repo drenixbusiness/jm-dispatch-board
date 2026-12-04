@@ -1,6 +1,7 @@
 /**
  * Spreadsheet layout: tab names, technical headers, Today columns (brief section 6.2).
  */
+import { LOAD_DETAIL_FIELDS, WORKING_FIELDS } from '@jm/shared';
 
 export const TABS = {
   today: 'Today',
@@ -73,6 +74,7 @@ export const HEADERS = {
     'updated_at',
     'dispatcher_id',
     'driver',
+    ...LOAD_DETAIL_FIELDS,
   ],
   Users: [
     'user_id',
@@ -107,12 +109,12 @@ export const HEADERS = {
  */
 export const NEW_COLUMNS: Partial<Record<keyof typeof HEADERS, readonly string[]>> = {
   Users: ['dispatcher_ids', 'read_only'],
-  Gross_Daily: ['dispatcher_id', 'driver'],
+  Gross_Daily: ['dispatcher_id', 'driver', ...LOAD_DETAIL_FIELDS],
 };
 
 /**
  * Today columns. Index is 0-based (A = 0). The layout is the dispatch team's original sheet:
- * A is the narrow teal strip, B..N the visible columns, O..R hidden (key and sync data).
+ * A is the narrow teal strip, B..N the original columns, O..R hidden, S..W load details.
  */
 export const TODAY_COLS = {
   // A: teal strip, empty
@@ -133,26 +135,23 @@ export const TODAY_COLS = {
   version: 15, // P, hidden
   updated_by: 16, // Q, hidden
   updated_at_utc: 17, // R, hidden
+  trailer_id: 18, // S
+  deadhead_miles: 19, // T
+  loaded_miles: 20, // U
+  pickup_date: 21, // V
+  delivery_date: 22, // W
 } as const;
 export type TodayCol = keyof typeof TODAY_COLS;
-export const TODAY_WIDTH = 18; // A..R
+export const TODAY_WIDTH = 23; // A..W
 /** Before layout v2 the truck_id was in column A. Still read, so a running sheet keeps working. */
 export const LEGACY_TRUCK_ID_COL = 0;
 /** ...and the trucks started at row 5. */
 export const LEGACY_FIRST_DATA_ROW = 5;
 /** Version of the Today / Yesterday look. A new value makes the server re-apply it once. */
-export const SHEET_LAYOUT_VERSION = 'today-v2';
+export const SHEET_LAYOUT_VERSION = 'today-v3';
 
 /** Fields that people may edit by hand in SHEET mode. */
-export const TODAY_WORKING_COLS = [
-  'status',
-  'load',
-  'eta_raw',
-  'origin',
-  'destination',
-  'total',
-  'notes',
-] as const;
+export const TODAY_WORKING_COLS = WORKING_FIELDS;
 
 /** Rows 1-11: company and counters (teal block). Row 12: column titles. Trucks from row 13. */
 export const TODAY_HEADER_ROW = 12; // 1-based
@@ -178,6 +177,11 @@ export const TODAY_HEADER_LABELS: string[] = [
   'version',
   'updated_by',
   'updated_at_utc',
+  'Trailer ID',
+  'Deadhead Miles',
+  'Loaded Miles',
+  'Pickup Date',
+  'Delivery Date',
 ];
 
 export const TRUCK_ID_RE = /^T\d{3,}$/;

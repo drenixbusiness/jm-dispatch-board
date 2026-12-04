@@ -6,6 +6,8 @@ import {
   normalizePhone,
   normalizeUnit,
   DAY_STATUSES,
+  isValidDay,
+  parseMiles,
   parseMoney,
   ROLES,
   SHIFT_TEAMS,
@@ -171,6 +173,8 @@ export function parseGrossDaily(g: Grid | undefined): GrossDaily[] {
     const money = parseMoney(typeof r.amount === 'number' ? r.amount : str(r.amount));
     const amount = money.ok ? money.value : null;
     const miles = str(r.miles).trim() === '' ? null : num(r.miles, NaN);
+    const deadhead = canonical('deadhead_miles', r.deadhead_miles);
+    const loaded = canonical('loaded_miles', r.loaded_miles);
     out.push({
       work_day: day,
       truck_id: truck,
@@ -184,6 +188,11 @@ export function parseGrossDaily(g: Grid | undefined): GrossDaily[] {
       updated_at: str(r.updated_at).trim(),
       dispatcher_id: cleanText(str(r.dispatcher_id)) || null,
       driver: cleanText(str(r.driver)),
+      trailer_id: canonical('trailer_id', r.trailer_id) ?? '',
+      deadhead_miles: deadhead ? Number(deadhead) : null,
+      loaded_miles: deadhead && loaded ? Number(loaded) : null,
+      pickup_date: canonical('pickup_date', r.pickup_date) || null,
+      delivery_date: canonical('delivery_date', r.delivery_date) || null,
     });
   }
   return out;
@@ -229,7 +238,7 @@ export function parseUsers(g: Grid | undefined): { users: UserRecord[]; bad: str
 export interface TodaySheetRow {
   row: number; // 1-based
   truck_id: string;
-  /** Raw cells A..R (FORMULA render). */
+  /** Raw Today cells (FORMULA render). */
   cells: CellValue[];
 }
 
@@ -280,7 +289,7 @@ export function isFormula(v: CellValue | null | undefined): boolean {
 
 /**
  * Canonical string of a working field, for comparison with synced_state.
- * Returns null for an invalid money value.
+ * Returns null for an invalid number or date.
  */
 export function canonical(col: TodayCol, v: CellValue | null | undefined): string | null {
   if (col === 'total') {
@@ -288,6 +297,14 @@ export function canonical(col: TodayCol, v: CellValue | null | undefined): strin
     const m = parseMoney(typeof v === 'number' ? v : String(v));
     if (!m.ok) return null;
     return m.value === null ? '' : String(m.value);
+  }
+  if (col === 'deadhead_miles' || col === 'loaded_miles') {
+    const m = parseMiles(str(v));
+    return m.ok ? String(m.value ?? '') : null;
+  }
+  if (col === 'pickup_date' || col === 'delivery_date') {
+    const day = str(v).trim();
+    return day === '' || isValidDay(day) ? day : null;
   }
   if (col === 'status') return cleanText(str(v)).toUpperCase();
   return cleanText(str(v));
