@@ -13,6 +13,7 @@
 import {
   addDays,
   businessDay,
+  isActiveDay,
   loadWarningDays,
   mondayOf,
   planResult,
@@ -384,16 +385,24 @@ export class Insights {
     const [y, m] = monthStart.split('-').map(Number) as [number, number];
 
     // Gross by dispatcher group (week to date and month to date)
-    const per = new Map<string, { id: string | null; week: number; month: number }>();
+    const per = new Map<
+      string,
+      { id: string | null; week: number; month: number; activeDays: number }
+    >();
     const add = (list: GrossDaily[], k: 'week' | 'month') => {
       for (const e of list) {
         const id = e.dispatcher_id ?? this.state.grossGroupOf(e.truck_id);
         const key = id ?? '';
-        const cur = per.get(key) ?? { id, week: 0, month: 0 };
+        const cur = per.get(key) ?? { id, week: 0, month: 0, activeDays: 0 };
         cur[k] += e.amount ?? 0;
+        if (k === 'week' && isActiveDay(e)) cur.activeDays++;
         per.set(key, cur);
       }
     };
+    // Top dispatchers (owner, 2026-12-05): gross per active truck, not the group's total. The
+    // week's active truck-days over the days so far give the trucks the group had running on an
+    // average day; the week's gross over that number is what one running truck brought in.
+    const weekDays = daysBetween(thisMonday, today);
     add(this.range(thisMonday, today), 'week');
     add(this.range(monthStart, monthTo), 'month');
     const order = new Map(this.state.ref.dispatchers.map((d) => [d.dispatcher_id, d.sort_order]));
@@ -403,6 +412,8 @@ export class Insights {
         dispatcher: this.dispatcherName(p.id),
         week: round2(p.week),
         month: round2(p.month),
+        week_active_trucks: Math.round((p.activeDays / weekDays) * 10) / 10,
+        week_per_active_truck: p.activeDays > 0 ? round2(p.week / (p.activeDays / weekDays)) : null,
       }))
       .sort(
         (a, b) =>

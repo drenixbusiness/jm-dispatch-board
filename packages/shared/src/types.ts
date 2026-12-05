@@ -292,6 +292,10 @@ export interface DashboardResponse {
     dispatcher: string;
     week: number;
     month: number;
+    /** Trucks of the group running on an average day this week (active truck-days / days). */
+    week_active_trucks: number;
+    /** This week's gross per active truck (week / week_active_trucks); null with none active. */
+    week_per_active_truck: number | null;
   }[];
 }
 

@@ -27,6 +27,11 @@ export interface GrossStats {
 
 const ACTIVE_STATUSES = new Set(['ENROUTE', 'LOAD_ISSUE', 'STUCK']);
 
+/** A truck's day counts as active when it made gross or ran (Enroute, Load issue, Stuck). */
+export function isActiveDay(e: Pick<GrossDaily, 'amount' | 'day_status'>): boolean {
+  return (e.amount ?? 0) > 0 || (!!e.day_status && ACTIVE_STATUSES.has(e.day_status));
+}
+
 const div = (a: number, b: number): number | null =>
   b === 0 ? null : Math.round((a / b) * 100) / 100;
 
@@ -40,7 +45,7 @@ export function grossStats(entries: readonly GrossDaily[]): GrossStats {
     days.add(e.work_day);
     gross += e.amount ?? 0;
     miles += e.miles ?? 0;
-    if ((e.amount ?? 0) > 0 || (e.day_status && ACTIVE_STATUSES.has(e.day_status))) activeDays++;
+    if (isActiveDay(e)) activeDays++;
     if (e.day_status) count[e.day_status] = (count[e.day_status] ?? 0) + 1;
   }
   const avg = div(activeDays, days.size);

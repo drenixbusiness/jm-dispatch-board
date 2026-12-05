@@ -166,13 +166,21 @@ test('CEO sees the top three dispatchers and new Gross loads live', async ({ bro
       response,
       json: {
         ...(await response.json()),
+        // Ranked by gross per active truck, not by the total (Frank has the most gross).
         by_dispatcher: [
-          { dispatcher_id: 'D1', dispatcher: 'Magnus', week: 100, last_week: 0, month: 100 },
-          { dispatcher_id: 'D2', dispatcher: 'Frank', week: 400, last_week: 0, month: 400 },
-          { dispatcher_id: 'D3', dispatcher: 'Theo', week: 200, last_week: 0, month: 200 },
-          { dispatcher_id: 'D4', dispatcher: 'Dave', week: 300, last_week: 0, month: 300 },
-          { dispatcher_id: null, dispatcher: 'Unassigned', week: 500, last_week: 0, month: 500 },
-        ],
+          ['D1', 'Magnus', 100, 0.1, 1000],
+          ['D2', 'Frank', 400, 4, 100],
+          ['D3', 'Theo', 200, 0.4, 500],
+          ['D4', 'Dave', 300, 1, 300],
+          [null, 'Unassigned', 500, 0.1, 5000],
+        ].map(([dispatcher_id, dispatcher, week, week_active_trucks, week_per_active_truck]) => ({
+          dispatcher_id,
+          dispatcher,
+          week,
+          month: week,
+          week_active_trucks,
+          week_per_active_truck,
+        })),
       },
     });
   });
@@ -193,7 +201,8 @@ test('CEO sees the top three dispatchers and new Gross loads live', async ({ bro
   await expect(planCards.nth(1)).toHaveAttribute('data-plan', /^Plan \w+ \d{4} \(to date\)$/);
   await expect(planCards.nth(2)).toHaveAccessibleName('Top 3 dispatchers');
   await expect(plans).toHaveCSS('grid-template-columns', /^(?:[\d.]+px ){2}[\d.]+px$/);
-  await expect(leaders.getByRole('listitem')).toHaveText([/Frank/, /Dave/, /Theo/]);
+  await expect(leaders.getByRole('listitem')).toHaveText([/Magnus/, /Theo/, /Dave/]);
+  await expect(leaders.getByRole('listitem').first()).toContainText('$1,000');
   await ceo.setViewportSize({ width: 390, height: 844 });
   await expect(gross).toHaveCSS('grid-template-columns', /^[\d.]+px$/);
   await expect(plans).toHaveCSS('grid-template-columns', /^[\d.]+px$/);

@@ -173,9 +173,15 @@ export function DashboardPage() {
   const d = q.data;
   const lateLoads =
     live.board?.trucks.filter((row) => row.load && loadWarningDays(row) !== null).length ?? 0;
+  // Ranked by gross per active truck, so a group is not ahead only for having more trucks.
   const leaders = d.by_dispatcher
-    .filter((r) => r.dispatcher_id && r.week > 0)
-    .sort((a, b) => b.week - a.week || a.dispatcher.localeCompare(b.dispatcher))
+    .filter((r) => r.dispatcher_id && r.week > 0 && r.week_per_active_truck !== null)
+    .sort(
+      (a, b) =>
+        (b.week_per_active_truck ?? 0) - (a.week_per_active_truck ?? 0) ||
+        b.week - a.week ||
+        a.dispatcher.localeCompare(b.dispatcher),
+    )
     .slice(0, 3);
   const f = d.fleet;
   const wk = weekMode === 'week' ? d.week : d.last_week;
@@ -250,7 +256,7 @@ export function DashboardPage() {
             <h2 id="dispatcher-leaders" className="font-semibold">
               Top 3 dispatchers
             </h2>
-            <p className="mt-0.5 text-[12px] text-muted">Gross this week</p>
+            <p className="mt-0.5 text-[12px] text-muted">Gross per active truck this week</p>
             {leaders.length > 0 ? (
               <ol className="mt-2 grid gap-1" data-testid="dispatcher-leaders">
                 {leaders.map((r, rank) => (
@@ -259,13 +265,25 @@ export function DashboardPage() {
                     className="flex min-w-0 items-center gap-2 rounded-[10px] bg-[var(--chip)] px-2.5 py-1 text-[13px]"
                   >
                     <span className="mono text-[12px] text-muted">{rank + 1}</span>
-                    <span
-                      className="min-w-0 flex-1 truncate font-medium"
-                      title={titleCase(r.dispatcher)}
-                    >
-                      {titleCase(r.dispatcher)}
+                    <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span
+                          className="min-w-0 flex-1 truncate font-medium"
+                          title={titleCase(r.dispatcher)}
+                        >
+                          {titleCase(r.dispatcher)}
+                        </span>
+                        <span className="mono whitespace-nowrap" data-value="per-active-truck">
+                          {money(r.week_per_active_truck ?? 0)}
+                        </span>
+                      </span>
+                      <span
+                        className="truncate text-[11px] text-muted"
+                        title="This week's gross · trucks running on an average day"
+                      >
+                        {money(r.week)} · {r.week_active_trucks} active trucks
+                      </span>
                     </span>
-                    <span className="mono whitespace-nowrap">{money(r.week)}</span>
                   </li>
                 ))}
               </ol>

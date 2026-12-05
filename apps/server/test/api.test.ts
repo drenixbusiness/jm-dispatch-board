@@ -980,6 +980,42 @@ describe('admin: users', () => {
 });
 
 describe('CEO insights and admin metrics', () => {
+  it('Top dispatchers: gross per active truck, not the bigger total', async () => {
+    const api = await makeApi(); // Fri 2026-11-06: Mon-Fri = 5 days so far
+    const ceo = await api.login('ceo');
+    const put = (day: string, truck: string, amount: number) =>
+      api.call('PUT', `/api/gross/${day}/${truck}`, {
+        auth: ceo,
+        body: { request_id: uuid(), amount },
+      });
+    // D1 (T001): one truck ran all 5 days, $1,000 a day -> $5,000 total
+    for (const day of ['2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'])
+      expect((await put(day, 'T001', 1000)).status).toBe(200);
+    // D2 (T005): ran 2 days, $1,500 a day -> $3,000 total, but more per running truck
+    for (const day of ['2026-11-02', '2026-11-03'])
+      expect((await put(day, 'T005', 1500)).status).toBe(200);
+    const d = (await api.call('GET', '/api/dashboard', { auth: ceo })).body as {
+      by_dispatcher: {
+        dispatcher_id: string;
+        week: number;
+        week_active_trucks: number;
+        week_per_active_truck: number | null;
+      }[];
+    };
+    const row = (id: string) => d.by_dispatcher.find((x) => x.dispatcher_id === id);
+    expect(row('D1')).toMatchObject({
+      week: 5000,
+      week_active_trucks: 1,
+      week_per_active_truck: 5000,
+    });
+    // 2 active truck-days over 5 days = 0.4 trucks on an average day; 3000 / 0.4 = 7500
+    expect(row('D2')).toMatchObject({
+      week: 3000,
+      week_active_trucks: 0.4,
+      week_per_active_truck: 7500,
+    });
+  });
+
   it('dashboard: fleet now, plan bands, top and bottom drivers; only admin/ceo', async () => {
     const api = await makeApi(); // Fri 2026-11-06
     const ceo = await api.login('ceo');
