@@ -73,8 +73,8 @@ function PlanBar({ s, title }: { s: PlanSummary; title: string }) {
       />
     ) : null;
   return (
-    <div className="panel flex flex-col gap-3 !rounded-[18px] p-4" data-plan={title}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+    <div className="panel flex min-w-0 flex-col gap-2.5 !rounded-[18px] p-4" data-plan={title}>
+      <div className="flex flex-col gap-0.5">
         <span className="font-semibold">{title}</span>
         <span className="text-[11.5px] text-muted tabular-nums">{range(s)}</span>
       </div>
@@ -91,7 +91,7 @@ function PlanBar({ s, title }: { s: PlanSummary; title: string }) {
         {seg(s.met, 'bg-ok', 'Met plan')}
         {seg(s.above, 'bg-accent', 'Above plan')}
       </div>
-      <div className="grid grid-cols-3 gap-2 text-[12px]">
+      <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 text-[12px]">
         <span className="flex items-center gap-1">
           <ArrowDownRight size={13} className="flex-none text-danger" aria-hidden />
           Below <b className="tabular-nums">{s.below}</b>
@@ -235,38 +235,44 @@ export function DashboardPage() {
           />
         </section>
 
-        <section aria-label="Plan" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
+        <section
+          aria-label="Plan"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4"
+        >
           <PlanBar s={d.week} title="Plan this week (to date)" />
           <PlanBar s={d.last_week} title="Plan last week" />
           <PlanBar s={d.month} title={`Plan ${d.month.label} (to date)`} />
-        </section>
 
-        <section className="panel p-4" aria-labelledby="dispatcher-leaders">
-          <h2 id="dispatcher-leaders" className="font-semibold">
-            Top 3 dispatchers
-          </h2>
-          <p className="mt-0.5 text-[12px] text-muted">Gross this week</p>
-          {leaders.length > 0 ? (
-            <ol className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="dispatcher-leaders">
-              {leaders.map((r, rank) => (
-                <li
-                  key={r.dispatcher_id}
-                  className="flex min-w-0 items-center gap-2 rounded-[12px] bg-[var(--chip)] px-3 py-2"
-                >
-                  <span className="mono text-[12px] text-muted">{rank + 1}</span>
-                  <span
-                    className="min-w-0 flex-1 truncate font-medium"
-                    title={titleCase(r.dispatcher)}
+          <section
+            className="panel min-w-0 !rounded-[18px] p-4"
+            aria-labelledby="dispatcher-leaders"
+          >
+            <h2 id="dispatcher-leaders" className="font-semibold">
+              Top 3 dispatchers
+            </h2>
+            <p className="mt-0.5 text-[12px] text-muted">Gross this week</p>
+            {leaders.length > 0 ? (
+              <ol className="mt-2 grid gap-1" data-testid="dispatcher-leaders">
+                {leaders.map((r, rank) => (
+                  <li
+                    key={r.dispatcher_id}
+                    className="flex min-w-0 items-center gap-2 rounded-[10px] bg-[var(--chip)] px-2.5 py-1 text-[13px]"
                   >
-                    {titleCase(r.dispatcher)}
-                  </span>
-                  <span className="mono whitespace-nowrap text-[13px]">{money(r.week)}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="mt-2 text-muted">No Gross entered this week.</p>
-          )}
+                    <span className="mono text-[12px] text-muted">{rank + 1}</span>
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium"
+                      title={titleCase(r.dispatcher)}
+                    >
+                      {titleCase(r.dispatcher)}
+                    </span>
+                    <span className="mono whitespace-nowrap">{money(r.week)}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mt-2 text-[13px] text-muted">No Gross entered this week.</p>
+            )}
+          </section>
         </section>
 
         <div className="flex flex-wrap items-center justify-between gap-2">

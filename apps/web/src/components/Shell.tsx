@@ -154,6 +154,7 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
   const managesUsers = can(me.user.role, 'users.manage');
   const isCeoView = can(me.user.role, 'ceo.dashboard');
   const seesGross = can(me.user.role, 'gross.view');
+  const showDispatchShortcuts = me.user.role !== 'ceo';
   const onBoard = loc.pathname === '/board';
   const group = params.get('group');
   const palette = GROUP_PALETTE[resolved];
@@ -226,20 +227,22 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
           <span className="flex-1">Board</span>
           <span className="mono text-[11px] text-muted">{board?.counters.total}</span>
         </button>
-        <button
-          onClick={() => setTeamOpen((o) => !o)}
-          className={navCls(false)}
-          aria-expanded={teamOpen}
-        >
-          <UsersRound size={16} />
-          <span className="flex-1">Dispatch team</span>
-          <ChevronDown
-            size={14}
-            className="text-muted transition-transform"
-            style={{ transform: teamOpen ? 'none' : 'rotate(-90deg)' }}
-          />
-        </button>
-        {teamOpen && (
+        {showDispatchShortcuts && (
+          <button
+            onClick={() => setTeamOpen((o) => !o)}
+            className={navCls(false)}
+            aria-expanded={teamOpen}
+          >
+            <UsersRound size={16} />
+            <span className="flex-1">Dispatch team</span>
+            <ChevronDown
+              size={14}
+              className="text-muted transition-transform"
+              style={{ transform: teamOpen ? 'none' : 'rotate(-90deg)' }}
+            />
+          </button>
+        )}
+        {showDispatchShortcuts && teamOpen && (
           <div className="ml-[18px] flex flex-none flex-col gap-px border-l border-line pl-2">
             {groups.map((g, i) => {
               const sel = onBoard && group === g.dispatcher_id;
@@ -280,7 +283,7 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
             })}
           </div>
         )}
-        {can(me.user.role, 'board.upcoming') && (
+        {showDispatchShortcuts && can(me.user.role, 'board.upcoming') && (
           <button
             onClick={() => go(`/board?group=${UPCOMING}`)}
             className={navCls(onBoard && group === UPCOMING)}

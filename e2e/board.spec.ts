@@ -159,7 +159,7 @@ test('CEO sees the top three dispatchers and a live load-date warning', async ({
   browser,
   page,
 }) => {
-  const executive = await browser.newContext();
+  const executive = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const ceo = await executive.newPage();
   await login(ceo, 'ceo');
   await ceo.route('**/api/dashboard', async (route) => {
@@ -179,8 +179,14 @@ test('CEO sees the top three dispatchers and a live load-date warning', async ({
     });
   });
   await ceo.getByRole('link', { name: 'Dashboard', exact: true }).click();
-  const leaders = ceo.getByRole('region', { name: 'Top 3 dispatchers' }).getByRole('listitem');
-  await expect(leaders).toHaveText([/Frank/, /Dave/, /Theo/]);
+  const plans = ceo.getByRole('region', { name: 'Plan', exact: true });
+  const leaders = plans.getByRole('region', { name: 'Top 3 dispatchers' });
+  await expect(plans.locator(':scope > *').last()).toHaveAccessibleName('Top 3 dispatchers');
+  await expect(plans).toHaveCSS('grid-template-columns', /^(?:[\d.]+px ){3}[\d.]+px$/);
+  await expect(leaders.getByRole('listitem')).toHaveText([/Frank/, /Dave/, /Theo/]);
+  await ceo.setViewportSize({ width: 390, height: 844 });
+  await expect(plans).toHaveCSS('grid-template-columns', /^[\d.]+px$/);
+  await ceo.setViewportSize({ width: 1440, height: 900 });
   await ceo.getByRole('link', { name: 'Loads', exact: true }).click();
   await expect(ceo.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
   await login(page, 'magnus');
@@ -436,9 +442,14 @@ test('only Admin and CEO see Upcoming, and staff boards follow a truck leaving a
     await expect(
       page.getByTestId('board-grid').locator('[data-status="UPCOMING"]').first(),
     ).toBeVisible();
-    await page.getByRole('button', upcoming).click();
-    await expect(page.getByRole('heading', { name: 'Upcoming', exact: true })).toBeVisible();
   }
+  const dispatchTeam = { name: 'Dispatch team', exact: true };
+  await expect(ceo.getByRole('button', dispatchTeam)).toHaveCount(0);
+  await expect(ceo.getByRole('button', upcoming)).toHaveCount(0);
+  await expect(admin.getByRole('button', dispatchTeam)).toBeVisible();
+  await expect(staff[0]!.getByRole('button', dispatchTeam)).toBeVisible();
+  await admin.getByRole('button', upcoming).click();
+  await expect(admin.getByRole('heading', { name: 'Upcoming', exact: true })).toBeVisible();
 
   await admin.goto('/board?view=sheet');
   const status = cell(admin, 'T001', 'status');
