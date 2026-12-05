@@ -215,7 +215,10 @@ export function DashboardPage() {
         </section>
 
         <h2 className={heading}>Gross</h2>
-        <section aria-label="Gross" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
+        <section
+          aria-label="Gross"
+          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4"
+        >
           <Tile
             label="Gross this week"
             value={money(d.week.total_amount)}
@@ -233,13 +236,10 @@ export function DashboardPage() {
             sub={`${range(d.month)} · to date`}
             to="/gross/history"
           />
+          <PlanBar s={d.week} title="Plan this week (to date)" />
         </section>
 
-        <section
-          aria-label="Plan"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4"
-        >
-          <PlanBar s={d.week} title="Plan this week (to date)" />
+        <section aria-label="Plan" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
           <PlanBar s={d.last_week} title="Plan last week" />
           <PlanBar s={d.month} title={`Plan ${d.month.label} (to date)`} />
 
