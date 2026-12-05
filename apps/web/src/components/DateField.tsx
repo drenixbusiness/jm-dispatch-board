@@ -37,6 +37,7 @@ export function DateField({
   value,
   onChange,
   label,
+  placeholder = label,
   min,
   max,
   className = '',
@@ -44,6 +45,7 @@ export function DateField({
   value: string;
   onChange: (day: string) => void;
   label: string;
+  placeholder?: string;
   min?: string;
   max?: string;
   className?: string;
@@ -139,7 +141,7 @@ export function DateField({
         }}
         className={`field-trigger focus-ring inline-flex h-9 min-w-0 items-center justify-between gap-2 rounded-[12px] pl-3 pr-2.5 text-[13px] tabular-nums max-sm:h-11 ${className}`}
       >
-        <span className="truncate">{value ? formatDayUS(value) : label}</span>
+        <span className="truncate">{value ? formatDayUS(value) : placeholder}</span>
         <CalendarDays size={15} aria-hidden className="flex-none text-muted" />
       </button>
       <Floating

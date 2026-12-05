@@ -24,8 +24,12 @@ export function LoadDateWarning({
 }
 
 export function LoadTrailerId({ data }: { data: Partial<LoadDetails> }) {
+  const days = loadWarningDays(data);
   return (
-    <span className={loadWarningDays(data) !== null ? 'font-semibold text-danger' : undefined}>
+    <span
+      className={days !== null ? 'font-semibold text-danger' : undefined}
+      title={days !== null ? `${days} days from pickup to delivery` : undefined}
+    >
       {data.trailer_id || '—'}
     </span>
   );

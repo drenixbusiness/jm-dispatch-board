@@ -48,7 +48,7 @@ export interface Api {
   ): Promise<{ status: number; body: Record<string, unknown>; headers: Record<string, unknown> }>;
 }
 
-export async function makeApi(): Promise<Api> {
+export async function makeApi(webRoot: string | null = null): Promise<Api> {
   const fake = new FakeSheets(Object.values(IDS).filter((v) => typeof v === 'string'));
   await seedFake(fake);
   cachedHash ??= await hashPassword(PW);
@@ -93,7 +93,7 @@ export async function makeApi(): Promise<Api> {
       appOrigin: ORIGIN,
       cookieName: 'jm_session',
       secureCookies: false,
-      webRoot: null,
+      webRoot,
       maxStreams: 3,
       heartbeatMs: 50,
       logDir: null,

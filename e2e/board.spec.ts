@@ -3,6 +3,7 @@
  * (tools/dev/fake-server.mjs). Users and password are the fake-mode test users.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { addDays, formatDayUS } from '@jm/shared';
 
 const PW = 'JmBoard-test-2026';
 
@@ -212,10 +213,20 @@ test('CEO sees the top three dispatchers and new Gross loads live', async ({ bro
     'Price',
   ]);
   await expect(ceo.getByRole('combobox', { name: 'Load source' })).toHaveCount(0);
+  const filters = ceo.getByRole('search', { name: 'Load filters' });
+  const fromDate = filters.getByRole('button', { name: /^Gross date from/ });
+  const toDate = filters.getByRole('button', { name: /^Gross date to/ });
+  const dispatcher = filters.getByRole('combobox', { name: 'Dispatcher', exact: true });
+  await expect(fromDate).toBeVisible();
+  await expect(toDate).toBeVisible();
+  await expect(dispatcher).toBeVisible();
+  await expect(filters.getByRole('combobox')).toHaveCount(1);
+  await expect(filters.getByRole('button', { name: 'Over 7 days' })).toHaveCount(0);
   await login(page, 'magnus');
   await expect(page.getByRole('link', { name: 'Loads', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Gross', exact: true }).click();
   const amount = page.getByRole('textbox', { name: /^Amount T001 / }).first();
+  const workDay = (await amount.getAttribute('aria-label'))!.slice(-10);
   await amount.fill('1345');
   await amount.press('Enter');
   await page
@@ -234,8 +245,7 @@ test('CEO sees the top three dispatchers and new Gross loads live', async ({ bro
     ceo.getByRole('alert').filter({ hasText: 'Load LD-CEO-8D spans 8 days' }),
   ).toBeVisible();
   await expect(table.locator('tbody tr').first()).toContainText('LD-CEO-8D');
-  await ceo.getByRole('button', { name: 'Over 7 days' }).click();
-  await ceo.getByRole('searchbox', { name: 'Search loads' }).fill('TR-CEO-8D');
+  await filters.getByRole('searchbox', { name: 'Search loads' }).fill('TR-CEO-8D');
   const load = table.getByRole('row').filter({ hasText: 'LD-CEO-8D' });
   const link = load.getByRole('link', { name: /Open load LD-CEO-8D in Datatruck/ });
   await expect(link).toHaveAttribute('href', '/api/loads/datatruck?loadId=LD-CEO-8D');
@@ -245,18 +255,32 @@ test('CEO sees the top three dispatchers and new Gross loads live', async ({ bro
   await expect(load.getByRole('cell', { name: '812', exact: true })).toBeVisible();
   await expect(load.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);
   await expect(load.getByTitle(/8 days from pickup to delivery/)).toBeVisible();
-  const dispatcher = ceo.getByRole('combobox', { name: 'Dispatcher', exact: true });
   await dispatcher.click();
   await ceo.getByRole('option', { name: 'Frank', exact: true }).click();
   await expect(ceo.getByText('No matching loads', { exact: true })).toBeVisible();
   await dispatcher.click();
   await ceo.getByRole('option', { name: 'Magnus', exact: true }).click();
   await expect(load).toBeVisible();
+  await fromDate.click();
+  await ceo.getByRole('gridcell', { name: formatDayUS(addDays(workDay, 1)) }).click();
+  await expect(ceo.getByText('No matching loads', { exact: true })).toBeVisible();
+  await fromDate.click();
+  await ceo.getByRole('gridcell', { name: formatDayUS(workDay) }).click();
+  await toDate.click();
+  await ceo.getByRole('gridcell', { name: formatDayUS(workDay) }).click();
+  await expect(load).toBeVisible();
   await ceo.setViewportSize({ width: 390, height: 844 });
   const card = ceo.getByRole('article').filter({ hasText: 'LD-CEO-8D' });
   await expect(card.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);
   await expect(card.getByText('LOT PU date')).toBeVisible();
   await expect(card.getByText('LOT Del date')).toBeVisible();
+  await expect(filters.getByText('Gross date from', { exact: true })).toBeVisible();
+  await expect(filters.getByText('Gross date to', { exact: true })).toBeVisible();
+  await expect(filters.getByText('Dispatcher', { exact: true })).toBeVisible();
+  await filters.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(fromDate).toHaveText('Any date');
+  await expect(toDate).toHaveText('Any date');
+  await expect(dispatcher).toHaveText('All dispatchers');
   await executive.close();
 });
 
