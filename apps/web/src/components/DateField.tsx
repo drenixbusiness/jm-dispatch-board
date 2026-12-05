@@ -49,11 +49,12 @@ export function DateField({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [focus, setFocus] = useState(value);
+  const today = businessDay();
+  const selected = value || today;
+  const [focus, setFocus] = useState(selected);
   const btn = useRef<HTMLButtonElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const id = useId();
-  const today = businessDay();
   const allowed = (d: string) => (!min || d >= min) && (!max || d <= max);
   const clamp = (d: string) => (min && d < min ? min : max && d > max ? max : d);
 
@@ -128,17 +129,17 @@ export function DateField({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${label}: ${formatDayUS(value)}`}
-        onClick={() => (open ? setOpen(false) : openAt(value))}
+        aria-label={value ? `${label}: ${formatDayUS(value)}` : label}
+        onClick={() => (open ? setOpen(false) : openAt(selected))}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            openAt(value);
+            openAt(selected);
           }
         }}
         className={`field-trigger focus-ring inline-flex h-9 min-w-0 items-center justify-between gap-2 rounded-[12px] pl-3 pr-2.5 text-[13px] tabular-nums max-sm:h-11 ${className}`}
       >
-        <span className="truncate">{formatDayUS(value)}</span>
+        <span className="truncate">{value ? formatDayUS(value) : label}</span>
         <CalendarDays size={15} aria-hidden className="flex-none text-muted" />
       </button>
       <Floating

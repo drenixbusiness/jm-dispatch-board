@@ -191,7 +191,7 @@ export function DashboardPage() {
       >
         {lateLoads > 0 && (
           <Link
-            to="/loads?late=1"
+            to="/board"
             className="focus-ring flex items-center gap-2 rounded-[14px] bg-danger-soft px-3 py-2.5 font-medium text-danger"
           >
             <AlertTriangle size={16} aria-hidden /> {lateLoads}{' '}

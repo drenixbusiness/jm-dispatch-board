@@ -13,6 +13,7 @@
 import {
   addDays,
   businessDay,
+  loadWarningDays,
   mondayOf,
   planResult,
   proratedPlan,
@@ -26,6 +27,8 @@ import {
   type GrossHistoryGroup,
   type GrossHistoryQuery,
   type GrossHistoryResponse,
+  type LoadListRow,
+  type LoadsResponse,
   type PlanSummary,
 } from '@jm/shared';
 import { getMeta, type DB } from '../db.js';
@@ -47,6 +50,19 @@ const MONTHS = [
 ];
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const loadKey = (row: LoadListRow) => JSON.stringify([row.work_day, row.truck_id, row.load_id]);
+const loadDayKey = (row: Pick<LoadListRow, 'work_day' | 'load_id'>) =>
+  JSON.stringify([row.work_day, row.load_id]);
+const LOADS_PAGE_SIZE = 50;
+
+interface LoadsQuery {
+  from?: string;
+  to?: string;
+  dispatcher?: string;
+  q?: string;
+  late?: boolean;
+  page: number;
+}
 
 function daysBetween(from: string, to: string): number {
   return (
@@ -90,6 +106,7 @@ export class Insights {
   private archiveDays(
     from: string,
     to: string,
+    loadsOnly = false,
   ): { weeks: Set<string>; rows: GrossHistoryEntry[]; info: GrossHistoryResponse['archive'] } {
     const list = this.db.prepare('SELECT week FROM archive_weeks ORDER BY week').all() as {
       week: string;
@@ -103,7 +120,7 @@ export class Insights {
       read_at: getMeta(this.db, 'archive_read_at'),
     };
     const letters = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const unitKey = (u: string) => u.replace(/^#s*/, '').trim().toLowerCase();
+    const unitKey = (u: string) => u.replace(/^#\s*/, '').trim().toLowerCase();
     // A unit stands for a board truck only when no other truck has the same number.
     const byUnit = new Map<string, string | null>();
     for (const t of this.state.ref.trucks) {
@@ -118,7 +135,8 @@ export class Insights {
     }
     const raw = this.db
       .prepare(
-        'SELECT * FROM archive_entries WHERE work_day >= ? AND work_day <= ? ORDER BY work_day, grp, driver',
+        `SELECT * FROM archive_entries WHERE work_day >= ? AND work_day <= ?
+         ${loadsOnly ? "AND trim(load_ref) <> ''" : ''} ORDER BY work_day, grp, driver`,
       )
       .all(from, to) as {
       work_day: string;
@@ -157,6 +175,111 @@ export class Insights {
     if (!id) return 'UPCOMING';
     const d = this.state.dispatcher(id);
     return d ? d.label || d.name : id;
+  }
+
+  hasSavedLoad(loadId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM gross_daily WHERE load_ref = ?
+       UNION ALL SELECT 1 FROM archive_entries WHERE load_ref = ? LIMIT 1`,
+      )
+      .get(loadId, loadId);
+  }
+
+  loads(q: LoadsQuery): LoadsResponse {
+    const rows = new Map<string, LoadListRow & { updated_at: string }>();
+    const uniqueDaily = new Map<string, string | null>();
+    const daily = this.db
+      .prepare("SELECT * FROM gross_daily WHERE trim(load_ref) <> ''")
+      .all() as GrossDaily[];
+    for (const e of daily) {
+      const row = {
+        work_day: e.work_day,
+        truck_id: e.truck_id,
+        load_id: e.load_ref,
+        driver: e.driver || this.state.rows.get(e.truck_id)?.driver || '',
+        dispatcher: this.dispatcherName(e.dispatcher_id ?? this.state.grossGroupOf(e.truck_id)),
+        pickup_date: e.pickup_date,
+        delivery_date: e.delivery_date,
+        trailer_id: e.trailer_id,
+        deadhead_miles: e.deadhead_miles,
+        loaded_miles: e.loaded_miles,
+        price: e.amount,
+        updated_at: e.updated_at,
+      };
+      const key = loadKey(row);
+      rows.set(key, row);
+      const dayKey = loadDayKey(row);
+      uniqueDaily.set(dayKey, uniqueDaily.has(dayKey) ? null : key);
+    }
+    const archive = this.archiveDays('0001-01-01', '9999-12-31', true).rows.map((e) => ({
+      work_day: e.work_day,
+      truck_id: e.truck_id,
+      load_id: e.load_ref,
+      driver: e.driver,
+      dispatcher: e.dispatcher,
+      price: e.amount,
+    }));
+    const archiveCounts = new Map<string, number>();
+    for (const row of archive) {
+      const key = loadDayKey(row);
+      archiveCounts.set(key, (archiveCounts.get(key) ?? 0) + 1);
+    }
+    for (const archived of archive) {
+      const exact = loadKey(archived);
+      const dayKey = loadDayKey(archived);
+      // The archive truck can be unresolved when several board trucks share a unit number.
+      const key =
+        rows.has(exact) || archiveCounts.get(dayKey) !== 1
+          ? exact
+          : (uniqueDaily.get(dayKey) ?? exact);
+      const saved = rows.get(key);
+      // The archive supplies the historical amount and identity. Daily Gross can carry more load details.
+      rows.set(key, {
+        ...saved,
+        ...archived,
+        truck_id: saved?.truck_id ?? archived.truck_id,
+        driver: archived.driver || saved?.driver || '',
+        dispatcher: archived.dispatcher || saved?.dispatcher || '',
+        price: archived.price ?? saved?.price ?? null,
+        updated_at: saved?.updated_at ?? '',
+      });
+    }
+    const all = [...rows.values()];
+    const dispatchers = [...new Set(all.map((row) => row.dispatcher).filter(Boolean))].sort(
+      (a, b) => a.localeCompare(b),
+    );
+    const needle = q.q?.toLowerCase() ?? '';
+    const matching = all
+      .filter(
+        (row) =>
+          (!q.from || row.work_day >= q.from) &&
+          (!q.to || row.work_day <= q.to) &&
+          (!q.dispatcher || row.dispatcher === q.dispatcher) &&
+          (!q.late || loadWarningDays(row) !== null) &&
+          (!needle ||
+            [row.load_id, row.driver, row.dispatcher, row.trailer_id].some((text) =>
+              text?.toLowerCase().includes(needle),
+            )),
+      )
+      .sort(
+        (a, b) =>
+          b.work_day.localeCompare(a.work_day) ||
+          b.updated_at.localeCompare(a.updated_at) ||
+          a.load_id.localeCompare(b.load_id) ||
+          a.truck_id.localeCompare(b.truck_id),
+      );
+    const page = Math.min(q.page, Math.max(1, Math.ceil(matching.length / LOADS_PAGE_SIZE)));
+    const start = (page - 1) * LOADS_PAGE_SIZE;
+    return {
+      dispatchers,
+      page,
+      page_size: LOADS_PAGE_SIZE,
+      total: matching.length,
+      items: matching
+        .slice(start, start + LOADS_PAGE_SIZE)
+        .map(({ updated_at: _updatedAt, ...row }) => row),
+    };
   }
 
   /** Who a truck is shown as: driver and group from its latest entry, else the board now. */

@@ -2,12 +2,14 @@ import { z } from 'zod';
 import { WriteBudget } from '../sync/budget.js';
 
 export const DATATRUCK_COMPANY_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const DATATRUCK_APP_ORIGIN = 'https://app.datatruck.io';
+const DEFAULT_LOAD_URL = `${DATATRUCK_APP_ORIGIN}/load-management/load-detail/{orderId}`;
 
 export function isDatatruckLoadPath(path: string): boolean {
   // The customer supplies the path from an authenticated Datatruck load page.
   return (
-    path.startsWith('/') &&
-    !path.startsWith('//') &&
+    ((path.startsWith('/') && !path.startsWith('//')) ||
+      path.startsWith(`${DATATRUCK_APP_ORIGIN}/`)) &&
     !/[\\\s]/.test(path) &&
     (path.includes('{orderId}') || path.includes('{loadId}'))
   );
@@ -30,7 +32,7 @@ export class Datatruck {
   constructor(
     company: string,
     private readonly token: string,
-    private readonly loadPath: string,
+    private readonly loadPath = DEFAULT_LOAD_URL,
     private readonly request: typeof fetch = fetch,
   ) {
     if (!DATATRUCK_COMPANY_RE.test(company) || !isDatatruckLoadPath(loadPath))
@@ -74,7 +76,8 @@ export class Datatruck {
         .replaceAll('{orderId}', String(order.id))
         .replaceAll('{loadId}', encodeURIComponent(loadId));
       const target = new URL(path, this.origin);
-      if (target.origin !== this.origin) return { kind: 'unavailable' };
+      if (target.origin !== this.origin && target.origin !== DATATRUCK_APP_ORIGIN)
+        return { kind: 'unavailable' };
       if (this.links.size >= 256) {
         const oldest = this.links.keys().next().value;
         if (oldest !== undefined) this.links.delete(oldest);

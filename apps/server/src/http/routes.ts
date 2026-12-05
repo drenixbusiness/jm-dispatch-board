@@ -32,7 +32,6 @@ import {
   truckPatchSchema,
   type Action,
   type BoardResponse,
-  type LoadsResponse,
   type MeResponse,
   type MetricsResponse,
   type TruckRow,
@@ -326,10 +325,49 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
   // ------------------------------------------------------------- CEO / admin insights
   app.get('/api/loads', async (req, reply) => {
     need(req, 'loads.view');
-    const { source } = z
-      .object({ source: z.enum(['board', 'gross']).default('board') })
+    const { late, ...q } = z
+      .object({
+        from: isoDay.optional(),
+        to: isoDay.optional(),
+        dispatcher: z.string().min(1).max(160).optional(),
+        q: z.string().trim().max(200).optional(),
+        late: z.literal('1').optional(),
+        page: z.coerce.number().int().min(1).default(1),
+      })
       .parse(req.query);
-    return reply.send({ items: service.listLoads(source) } satisfies LoadsResponse);
+    if (
+      (q.from && !isValidDay(q.from)) ||
+      (q.to && !isValidDay(q.to)) ||
+      (q.from && q.to && q.from > q.to)
+    )
+      throw new AppError('VAL-002', { message: 'Invalid date range.' });
+    return reply.send(ctx.insights.loads({ ...q, late: late === '1' }));
+  });
+
+  const loadMessage = (reply: FastifyReply, status: number, text: string) =>
+    reply.code(status).type('text/plain').send(text);
+  const redirectDatatruck = async (reply: FastifyReply, loadId: string) => {
+    if (!ctx.datatruck) return loadMessage(reply, 503, 'Datatruck is not connected.');
+    const result = await ctx.datatruck.lookup(loadId);
+    switch (result.kind) {
+      case 'found':
+        return reply.redirect(result.url);
+      case 'missing':
+        return loadMessage(reply, 404, 'This Load ID was not found in Datatruck.');
+      case 'ambiguous':
+        return loadMessage(reply, 409, 'More than one load matches this ID in Datatruck.');
+      case 'unavailable':
+        return loadMessage(reply, 503, 'Datatruck is temporarily unavailable. Try again shortly.');
+    }
+  };
+
+  app.get('/api/loads/datatruck', async (req, reply) => {
+    need(req, 'loads.view');
+    const { loadId } = z.object({ loadId: z.string().min(1).max(512) }).parse(req.query);
+    reply.header('cache-control', 'no-store');
+    if (!ctx.insights.hasSavedLoad(loadId))
+      return loadMessage(reply, 404, 'This Load ID was not found in Gross.');
+    return redirectDatatruck(reply, loadId);
   });
 
   app.get('/api/datatruck/open/:truckId', async (req, reply) => {
@@ -339,11 +377,9 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       .object({ day: isoDay.optional(), loadId: z.string().min(1).max(60) })
       .parse(req.query);
     reply.header('cache-control', 'no-store');
-    const message = (status: number, text: string) =>
-      reply.code(status).type('text/plain').send(text);
     let saved: string | undefined;
     if (day) {
-      if (!isValidDay(day)) return message(404, 'The load could not be found.');
+      if (!isValidDay(day)) return loadMessage(reply, 404, 'The load could not be found.');
       if (!canSeeGross(viewer, state.grossGroupOf(truckId))) throw new AppError('PERM-003');
       saved = service.getGross(day, truckId)?.load_ref;
     } else {
@@ -352,19 +388,8 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       saved = truck?.load;
     }
     if (!saved || saved !== loadId)
-      return message(404, 'This load has changed. Open the latest load in JM Board.');
-    if (!ctx.datatruck) return message(503, 'Datatruck is not connected.');
-    const result = await ctx.datatruck.lookup(loadId);
-    switch (result.kind) {
-      case 'found':
-        return reply.redirect(result.url);
-      case 'missing':
-        return message(404, 'This Load ID was not found in Datatruck.');
-      case 'ambiguous':
-        return message(409, 'More than one load matches this ID in Datatruck.');
-      case 'unavailable':
-        return message(503, 'Datatruck is temporarily unavailable. Try again shortly.');
-    }
+      return loadMessage(reply, 404, 'This load has changed. Open the latest load in JM Board.');
+    return redirectDatatruck(reply, loadId);
   });
 
   app.get('/api/dashboard', async (req, reply) => {

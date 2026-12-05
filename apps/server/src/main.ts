@@ -112,11 +112,11 @@ async function main(): Promise<void> {
       mutatingPerMinute: Number(process.env.JM_MUTATING_PER_MINUTE ?? 240),
     },
   });
-  if (!fakeMode && cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN && cfg.DATATRUCK_LOAD_PATH)
+  if (!fakeMode && cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN)
     ctx.datatruck = new Datatruck(
       cfg.DATATRUCK_COMPANY,
       cfg.DATATRUCK_API_TOKEN,
-      cfg.DATATRUCK_LOAD_PATH,
+      cfg.DATATRUCK_LOAD_PATH || undefined,
     );
   const localRows = ctx.engine.loadLocalState();
   log.info(

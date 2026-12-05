@@ -1,176 +1,250 @@
-import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle } from 'lucide-react';
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { formatDayUS, loadWarningDays, type LoadListRow, type LoadsResponse } from '@jm/shared';
-import { DatatruckLink, LoadDateWarning, LoadTrailerId } from '../components/LoadDetails';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { formatDayUS, formatMoney, type LoadListRow, type LoadsResponse } from '@jm/shared';
+import { DateField } from '../components/DateField';
+import { LoadDateWarning, LoadTrailerId } from '../components/LoadDetails';
 import { Select } from '../components/Select';
 import { TopBar, titleCase } from '../components/Shell';
 import { Empty, ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
 
 const date = (day?: string | null) => (day ? formatDayUS(day) : '—');
-const rowKey = (row: LoadListRow) => `${row.truck_id}:${row.work_day ?? ''}`;
+const rowKey = (row: LoadListRow) => JSON.stringify([row.work_day, row.truck_id, row.load_id]);
+const HEADINGS = [
+  'Load ID',
+  'Driver name',
+  'Dispatcher name',
+  'LOT PU date',
+  'LOT Del date',
+  'Trailer ID',
+  'Deadhead miles',
+  'Loaded miles',
+  'Price',
+];
+const NO_FILTERS = { dispatcher: '', from: '', to: '', late: '' };
 
-function LoadId({ row }: { row: LoadListRow }) {
+function LoadId({ id }: { id: string }) {
   return (
-    <div className="flex min-w-0 flex-col items-start gap-1">
-      <span className="mono font-semibold [overflow-wrap:anywhere]">{row.load_id}</span>
-      <DatatruckLink truckId={row.truck_id} loadId={row.load_id} day={row.work_day} />
-    </div>
+    <a
+      href={`/api/loads/datatruck?${new URLSearchParams({ loadId: id })}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="focus-ring mono inline-flex max-w-full items-center gap-1 rounded font-semibold text-accent underline decoration-accent/40 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-current max-sm:min-h-10"
+      aria-label={`Open load ${id} in Datatruck (new tab)`}
+    >
+      <span>{id}</span>
+      <ArrowUpRight size={13} aria-hidden className="shrink-0" />
+    </a>
+  );
+}
+
+function Trailer({ row }: { row: LoadListRow }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <LoadTrailerId data={row} />
+      <LoadDateWarning data={row} brief />
+    </span>
   );
 }
 
 export function LoadsPage() {
-  const [params, setParams] = useSearchParams();
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [search, setSearch] = useState('');
-  const source = params.get('source') === 'gross' ? 'gross' : 'board';
-  const lateOnly = params.get('late') === '1';
-  const query = useQuery({
-    queryKey: ['loads', source],
-    queryFn: () => api<LoadsResponse>('GET', `/loads?source=${source}`),
-  });
-  const all = query.data?.items ?? [];
-  const late = all.filter((r) => loadWarningDays(r) !== null).length;
-  const needle = search.trim().toLowerCase();
-  const shown = all.filter(
-    (r) =>
-      (!lateOnly || loadWarningDays(r) !== null) &&
-      [r.load_id, r.driver, r.unit, r.trailer_id, r.dispatcher]
-        .join(' ')
-        .toLowerCase()
-        .includes(needle),
-  );
-  const setFilter = (key: 'source' | 'late', value: string | null) => {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
+  const [term, setTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const scroll = useRef<HTMLDivElement>(null);
+  const goToPage = (n: number) => {
+    setPage(n);
+    if (scroll.current) scroll.current.scrollTop = 0;
   };
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const setFilter = (key: keyof typeof filters, value: string) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPage(1);
+  };
+  const params = new URLSearchParams({ page: String(page) });
+  for (const [key, value] of Object.entries({ ...filters, q: term })) {
+    if (value) params.set(key, value);
+  }
+  const query = useQuery({
+    queryKey: ['loads', params.toString()],
+    queryFn: () => api<LoadsResponse>('GET', `/loads?${params}`),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+  });
+  const data = query.data;
+  const filtered = search.trim() || Object.values(filters).some(Boolean);
+  const pages = data ? Math.ceil(data.total / data.page_size) : 0;
   return (
     <>
       <TopBar title="Loads" />
       <div
+        ref={scroll}
         className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-2 sm:px-6 sm:pb-6"
         data-testid="loads"
       >
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Select
-            label="Load source"
-            value={source}
-            options={[
-              { value: 'board', label: 'Current Board' },
-              { value: 'gross', label: 'Gross this week' },
-            ]}
-            onChange={(value) => setFilter('source', value === 'gross' ? 'gross' : null)}
-          />
+        <div
+          className="mb-3 flex flex-wrap items-center gap-2"
+          role="search"
+          aria-label="Load filters"
+        >
           <input
-            className="input w-full max-w-xs flex-1"
+            className="input h-9 w-full min-w-0 sm:w-64 max-sm:h-11"
             type="search"
             aria-label="Search loads"
             placeholder="Search load, trailer, driver…"
+            maxLength={200}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {(late > 0 || lateOnly) && (
+          <Select
+            label="Dispatcher"
+            value={filters.dispatcher}
+            options={[
+              { value: '', label: 'All dispatchers' },
+              ...(data?.dispatchers ?? []).map((name) => ({ value: name, label: titleCase(name) })),
+            ]}
+            onChange={(value) => setFilter('dispatcher', value)}
+          />
+          <DateField
+            label="Gross from"
+            value={filters.from}
+            max={filters.to || undefined}
+            onChange={(value) => setFilter('from', value)}
+          />
+          <DateField
+            label="Gross to"
+            value={filters.to}
+            min={filters.from || undefined}
+            onChange={(value) => setFilter('to', value)}
+          />
+          <button
+            type="button"
+            aria-pressed={filters.late === '1'}
+            className={`btn h-9 max-sm:h-11 ${filters.late ? 'bg-danger-soft text-danger' : ''}`}
+            onClick={() => setFilter('late', filters.late ? '' : '1')}
+          >
+            <AlertTriangle size={15} aria-hidden /> Over 7 days
+          </button>
+          {filtered && (
             <button
               type="button"
-              aria-pressed={lateOnly}
-              className="btn bg-danger-soft text-danger"
-              onClick={() => setFilter('late', lateOnly ? null : '1')}
+              className="btn h-9 max-sm:h-11"
+              onClick={() => {
+                setFilters(NO_FILTERS);
+                setSearch('');
+                setTerm('');
+                setPage(1);
+              }}
             >
-              <AlertTriangle size={15} aria-hidden /> {late} {late === 1 ? 'load' : 'loads'} over 7
-              days
+              Clear filters
             </button>
           )}
         </div>
-        {query.isLoading ? (
-          <Loading />
-        ) : query.error ? (
+        {query.error ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        ) : shown.length === 0 ? (
-          <Empty
-            title={
-              lateOnly ? 'No loads over 7 days' : needle ? 'No matching loads' : 'No saved loads'
-            }
-          />
+        ) : !data ? (
+          <Loading />
+        ) : data.items.length === 0 ? (
+          <Empty title={filtered ? 'No matching loads' : 'No saved loads'} />
         ) : (
           <>
             <div className="panel table-card hidden overflow-x-auto md:block">
-              <table className="data-table">
+              <table className="data-table" aria-label="Loads">
                 <thead>
                   <tr>
-                    <th>Load ID</th>
-                    <th>Trailer ID</th>
-                    <th>Truck</th>
-                    <th>Driver</th>
-                    <th>Dispatcher</th>
-                    {source === 'gross' && <th>Gross day</th>}
-                    <th>LOT PU date</th>
-                    <th>LOT Del date</th>
-                    <th>Alert</th>
+                    {HEADINGS.map((heading) => (
+                      <th key={heading} scope="col">
+                        {heading}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((r) => (
+                  {data.items.map((r) => (
                     <tr key={rowKey(r)}>
                       <td>
-                        <LoadId row={r} />
+                        <LoadId id={r.load_id} />
                       </td>
-                      <td className="mono">
-                        <LoadTrailerId data={r} />
-                      </td>
-                      <td className="mono">{r.unit || '—'}</td>
                       <td>{titleCase(r.driver) || '—'}</td>
-                      <td>{titleCase(r.dispatcher)}</td>
-                      {source === 'gross' && (
-                        <td className="mono whitespace-nowrap">{date(r.work_day)}</td>
-                      )}
+                      <td>{titleCase(r.dispatcher) || '—'}</td>
                       <td className="mono whitespace-nowrap">{date(r.pickup_date)}</td>
                       <td className="mono whitespace-nowrap">{date(r.delivery_date)}</td>
-                      <td>
-                        <LoadDateWarning data={r} />
+                      <td className="mono">
+                        <Trailer row={r} />
                       </td>
+                      <td className="mono">{r.deadhead_miles ?? '—'}</td>
+                      <td className="mono">{r.loaded_miles ?? '—'}</td>
+                      <td className="mono whitespace-nowrap">{formatMoney(r.price) || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="flex flex-col gap-2 md:hidden">
-              {shown.map((r) => (
+              {data.items.map((r) => (
                 <article key={rowKey(r)} className="panel p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <LoadId row={r} />
-                    <span className="text-[12px] text-muted">{r.unit ? `Unit ${r.unit}` : ''}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <LoadId id={r.load_id} />
+                    <span className="mono whitespace-nowrap font-semibold">
+                      <span className="sr-only">Price </span>
+                      {formatMoney(r.price) || '—'}
+                    </span>
                   </div>
-                  <div className="mt-1 text-[13px]">
-                    {titleCase(r.driver) || '—'} · {titleCase(r.dispatcher)}
-                  </div>
-                  <dl className="my-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                    <dt className="text-muted">Trailer ID</dt>
-                    <dd>
-                      <LoadTrailerId data={r} />
-                    </dd>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px]">
+                    <dt className="text-muted">Driver name</dt>
+                    <dd>{titleCase(r.driver) || '—'}</dd>
+                    <dt className="text-muted">Dispatcher name</dt>
+                    <dd>{titleCase(r.dispatcher) || '—'}</dd>
                     <dt className="text-muted">LOT PU date</dt>
                     <dd>{date(r.pickup_date)}</dd>
                     <dt className="text-muted">LOT Del date</dt>
                     <dd>{date(r.delivery_date)}</dd>
-                    {r.work_day && (
-                      <>
-                        <dt className="text-muted">Gross day</dt>
-                        <dd>{date(r.work_day)}</dd>
-                      </>
-                    )}
+                    <dt className="text-muted">Trailer ID</dt>
+                    <dd>
+                      <Trailer row={r} />
+                    </dd>
+                    <dt className="text-muted">Deadhead miles</dt>
+                    <dd>{r.deadhead_miles ?? '—'}</dd>
+                    <dt className="text-muted">Loaded miles</dt>
+                    <dd>{r.loaded_miles ?? '—'}</dd>
                   </dl>
-                  <LoadDateWarning data={r} />
                 </article>
               ))}
             </div>
+            {pages > 1 && (
+              <nav
+                aria-label="Load pages"
+                className="mt-3 flex flex-wrap items-center justify-end gap-2"
+              >
+                <button
+                  type="button"
+                  className="btn btn-sm max-sm:h-11"
+                  disabled={query.isPlaceholderData || data.page <= 1}
+                  onClick={() => goToPage(data.page - 1)}
+                >
+                  Previous
+                </button>
+                <span className="text-[12px] text-muted" aria-live="polite">
+                  Page {data.page} of {pages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm max-sm:h-11"
+                  disabled={query.isPlaceholderData || data.page >= pages}
+                  onClick={() => goToPage(data.page + 1)}
+                >
+                  Next
+                </button>
+              </nav>
+            )}
           </>
         )}
       </div>

@@ -9,6 +9,7 @@ import {
   ERRORS,
   type DashboardResponse,
   type GrossHistoryResponse,
+  type LoadsResponse,
   type MetricsResponse,
 } from '@jm/shared';
 
@@ -375,9 +376,10 @@ describe('load details', () => {
 });
 
 describe('CEO Loads and Datatruck', () => {
-  it('shows the Board and weekly Gross loads separately to the CEO and admin', async () => {
+  it('combines all daily and archived Gross loads newest first, preserving the saved details', async () => {
     const api = await makeApi();
     const dispatcher = await api.login('magnus');
+    const ceo = await api.login('ceo');
     const dates = { pickup_date: '2026-11-06', delivery_date: '2026-11-14' };
     expect(
       (await patch(api, dispatcher, 'T001', { load: 'BOARD-LD', trailer_id: 'TR-1', ...dates }))
@@ -387,43 +389,124 @@ describe('CEO Loads and Datatruck', () => {
       expect(
         (
           await api.call('PUT', `/api/gross/${day}/T001`, {
-            auth: await api.login('ceo'),
-            body: { request_id: uuid(), load_ref: `GROSS-${day}`, trailer_id: 'TR-2', ...dates },
+            auth: ceo,
+            body: {
+              request_id: uuid(),
+              load_ref: `GROSS-${day}`,
+              trailer_id: 'TR-2',
+              ...dates,
+              amount: 1250,
+              deadhead_miles: 20,
+              loaded_miles: 400,
+            },
           })
         ).status,
       ).toBe(200);
     }
+    api.ctx.db
+      .prepare("INSERT INTO archive_weeks VALUES ('2026-10-26','archive',8000,2,2200)")
+      .run();
+    const archived = api.ctx.db.prepare(
+      `INSERT INTO archive_entries(week, work_day, grp, driver, unit, amount, miles, load_ref)
+       VALUES ('2026-10-26', ?, ?, ?, ?, ?, 420, ?)`,
+    );
+    archived.run(
+      '2026-10-30',
+      'Magnus',
+      'Archived driver',
+      `# ${api.ctx.state.rows.get('T001')!.unit}`,
+      1500,
+      'GROSS-2026-10-30',
+    );
+    archived.run('2026-10-28', 'Former dispatcher', 'Legacy driver', '9999', 700, 'ARCHIVE-LD');
     for (const role of ['ceo', 'admin']) {
       const auth = await api.login(role);
-      const board = await api.call('GET', '/api/loads', { auth });
-      expect(board.status).toBe(200);
-      expect(board.body.items).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            truck_id: 'T001',
-            load_id: 'BOARD-LD',
-            trailer_id: 'TR-1',
-            ...dates,
-          }),
-        ]),
-      );
-      const gross = await api.call('GET', '/api/loads?source=gross', { auth });
-      expect(gross.status).toBe(200);
-      expect(gross.body.items).toEqual([
+      const res = await api.call('GET', '/api/loads', { auth });
+      expect(res.status).toBe(200);
+      expect(res.body.total).toBe(3);
+      expect(res.body.items).toEqual([
         expect.objectContaining({
           truck_id: 'T001',
           load_id: 'GROSS-2026-11-06',
           work_day: '2026-11-06',
           trailer_id: 'TR-2',
+          price: 1250,
+          deadhead_miles: 20,
+          loaded_miles: 400,
           ...dates,
+        }),
+        expect.objectContaining({
+          load_id: 'GROSS-2026-10-30',
+          price: 1500,
+          driver: 'Archived driver',
+          trailer_id: 'TR-2',
+          loaded_miles: 400,
+        }),
+        expect.objectContaining({
+          load_id: 'ARCHIVE-LD',
+          price: 700,
+          driver: 'Legacy driver',
+          dispatcher: 'Former dispatcher',
         }),
       ]);
     }
+    const filtered = await api.call(
+      'GET',
+      '/api/loads?from=2026-10-28&to=2026-10-30&dispatcher=Former+dispatcher&q=legacy',
+      { auth: ceo },
+    );
+    expect(filtered.body.items).toEqual([
+      expect.objectContaining({ load_id: 'ARCHIVE-LD', price: 700 }),
+    ]);
+    const late = await api.call('GET', '/api/loads?late=1', { auth: ceo });
+    expect(late.body.total).toBe(2);
+    const wrongRange = await api.call('GET', '/api/loads?from=2026-11-01&to=2026-10-01', {
+      auth: ceo,
+    });
+    expect(code(wrongRange)).toBe('VAL-002');
+
+    for (let i = 0; i < 51; i++)
+      archived.run('2026-10-27', 'Magnus', 'Earlier driver', '99', 100, `EXTRA-${i}`);
+    const first = (await api.call('GET', '/api/loads', { auth: ceo }))
+      .body as unknown as LoadsResponse;
+    const next = (await api.call('GET', '/api/loads?page=2', { auth: ceo }))
+      .body as unknown as LoadsResponse;
+    expect(first).toMatchObject({ page: 1, page_size: 50, total: 54 });
+    expect(first.items).toHaveLength(50);
+    expect(next).toMatchObject({ page: 2, total: 54 });
+    expect(next.items).toHaveLength(4);
+    expect(new Set([...first.items, ...next.items].map((row) => row.load_id)).size).toBe(54);
     for (const name of ['magnus', 'dave', 'avaz']) {
       expect(code(await api.call('GET', '/api/loads', { auth: await api.login(name) }))).toBe(
         'PERM-003',
       );
     }
+  });
+
+  it('opens an archive Load ID in the Datatruck web app, using the exact internal order ID', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    const dispatcher = await api.login('magnus');
+    api.ctx.db
+      .prepare(
+        `INSERT INTO archive_entries(week, work_day, grp, driver, unit, load_ref)
+       VALUES ('2026-10-26', '2026-10-28', 'Magnus', 'Former Driver', '99', 'ARC/52')`,
+      )
+      .run();
+    const request = vi.fn<typeof fetch>(async () =>
+      Response.json({ count: 1, results: [{ id: 987, load_id: 'ARC/52' }] }),
+    );
+    api.ctx.datatruck = new Datatruck('test-workspace', 'test-token', undefined, request);
+    const url = '/api/loads/datatruck?loadId=ARC%2F52';
+    expect((await api.call('GET', url, { auth: dispatcher })).status).toBe(403);
+    expect(
+      (await api.call('GET', '/api/loads/datatruck?loadId=unknown', { auth: ceo })).status,
+    ).toBe(404);
+    expect(request).not.toHaveBeenCalled();
+    const res = await api.call('GET', url, { auth: ceo });
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('https://app.datatruck.io/load-management/load-detail/987');
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('only resolves a visible saved load to the correct Datatruck order', async () => {

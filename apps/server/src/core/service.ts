@@ -3,7 +3,6 @@
  * transaction (outbox events + row state + idempotency record), then memory, then SSE.
  */
 import {
-  addDays,
   businessDay,
   checkGrossEdit,
   checkLoadDetails,
@@ -17,8 +16,6 @@ import {
   type ErrorCode,
   type GrossDaily,
   type GrossPutInput,
-  type LoadDetails,
-  type LoadListRow,
   type TruckPatchInput,
   type TruckRow,
   type UserRecord,
@@ -284,53 +281,6 @@ export class BoardService {
       .prepare('SELECT * FROM gross_daily WHERE work_day = ? AND truck_id = ?')
       .get(day, truckId) as GrossDaily | undefined;
     return r ?? null;
-  }
-
-  listLoads(source: 'board' | 'gross'): LoadListRow[] {
-    const dispatcher = (id: string | null) => {
-      const group = this.state.dispatcher(id);
-      return group?.label || group?.name || 'Unassigned';
-    };
-    const details = ({
-      trailer_id,
-      deadhead_miles,
-      loaded_miles,
-      pickup_date,
-      delivery_date,
-    }: Partial<LoadDetails>) => ({
-      trailer_id,
-      deadhead_miles,
-      loaded_miles,
-      pickup_date,
-      delivery_date,
-    });
-    if (source === 'board') {
-      return this.state
-        .orderedRows()
-        .filter((r) => r.load.trim())
-        .map((r) => ({
-          ...details(r),
-          load_id: r.load,
-          truck_id: r.truck_id,
-          driver: r.driver,
-          unit: r.unit,
-          dispatcher: dispatcher(r.dispatcher_id),
-        }));
-    }
-    const week = mondayOf(businessDay(this.now()));
-    const units = new Map(this.state.ref.trucks.map((t) => [t.truck_id, t.unit]));
-    return this.grossRange(week, addDays(week, 6))
-      .reverse()
-      .filter((row) => row.load_ref.trim())
-      .map((row) => ({
-        ...details(row),
-        load_id: row.load_ref,
-        truck_id: row.truck_id,
-        work_day: row.work_day,
-        driver: row.driver || this.state.rows.get(row.truck_id)?.driver || '',
-        unit: units.get(row.truck_id) ?? '',
-        dispatcher: dispatcher(row.dispatcher_id),
-      }));
   }
 
   grossRange(fromDay: string, toDay: string): GrossDaily[] {

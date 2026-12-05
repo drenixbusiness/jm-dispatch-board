@@ -96,10 +96,7 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
       ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
       : 'not set (Gross archive not read)',
     GROSS_ARCHIVE_WRITE: cfg.GROSS_ARCHIVE_WRITE ? 'on (a tab per finished week)' : 'off',
-    DATATRUCK:
-      cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN && cfg.DATATRUCK_LOAD_PATH
-        ? 'enabled'
-        : 'off',
+    DATATRUCK: cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN ? 'enabled' : 'off',
     ADMIN_EMAIL: cfg.ADMIN_EMAIL ? 'set' : 'missing',
     SESSION_COOKIE_NAME: cfg.SESSION_COOKIE_NAME,
   };

@@ -202,12 +202,12 @@ sudo systemctl restart jm-board
 
 Datatruck’dagi kompaniya subdomenini va Loads uchun o‘qish huquqiga ega API tokenini
 `/etc/jm-board/env` faylida `DATATRUCK_COMPANY` va `DATATRUCK_API_TOKEN` sifatida saqlang.
-`DATATRUCK_LOAD_PATH` uchun Datatruck’da ochilgan yukning brauzer manzilidan domendan keyingi
-qismini oling. Manzildagi ichki buyurtma raqamini `{orderId}` bilan yoki ko‘rinadigan Load ID’ni
-`{loadId}` bilan almashtiring. Sozlamalar saqlangach, `sudo systemctl restart jm-board` buyrug‘ini bajaring.
+Board yuk tafsilotini Datatruck’ning `https://app.datatruck.io/load-management/load-detail/{orderId}`
+sahifasida ochadi. `DATATRUCK_LOAD_PATH` faqat boshqa manzil ishlatilganda kerak.
+Sozlamalar saqlangach, `sudo systemctl restart jm-board` buyrug‘ini bajaring.
 
-Datatruck’da mavjud bir yukning Load ID’sini board’da saqlab, **Open in Datatruck** havolasini
-tekshiring. Yuk Datatruck’dagi akkaunt ruxsati bilan yangi tabda ochiladi.
+Datatruck’da mavjud bir yukning Load ID’sini Gross’ga saqlang va **Loads** jadvalidagi shu ID’ni
+bosing. Yuk Datatruck’dagi akkaunt ruxsati bilan yangi tabda ochiladi.
 [Datatruck API token qo‘llanmasi](https://support.datatruck.io/hc/en-us/articles/46019900598803-How-to-Use-the-Datatruck-API)
 
 ### Kundalik tekshiruv

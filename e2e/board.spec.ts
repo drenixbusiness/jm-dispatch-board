@@ -155,10 +155,7 @@ test('read-only by role: a dispatch user cannot edit another group', async ({ pa
   await expect(other).toHaveAttribute('aria-readonly', 'true');
 });
 
-test('CEO sees the top three dispatchers and a live load-date warning', async ({
-  browser,
-  page,
-}) => {
+test('CEO sees the top three dispatchers and new Gross loads live', async ({ browser, page }) => {
   const executive = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const ceo = await executive.newPage();
   await login(ceo, 'ceo');
@@ -202,23 +199,59 @@ test('CEO sees the top three dispatchers and a live load-date warning', async ({
   await ceo.setViewportSize({ width: 1440, height: 900 });
   await ceo.getByRole('link', { name: 'Loads', exact: true }).click();
   await expect(ceo.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+  const table = ceo.getByRole('table', { name: 'Loads' });
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Load ID',
+    'Driver name',
+    'Dispatcher name',
+    'LOT PU date',
+    'LOT Del date',
+    'Trailer ID',
+    'Deadhead miles',
+    'Loaded miles',
+    'Price',
+  ]);
+  await expect(ceo.getByRole('combobox', { name: 'Load source' })).toHaveCount(0);
   await login(page, 'magnus');
   await expect(page.getByRole('link', { name: 'Loads', exact: true })).toHaveCount(0);
-  await cell(page, 'T001', 'load').click();
+  await page.getByRole('link', { name: 'Gross', exact: true }).click();
+  const amount = page.getByRole('textbox', { name: /^Amount T001 / }).first();
+  await amount.fill('1345');
+  await amount.press('Enter');
+  await page
+    .getByRole('button', { name: /^Load details T001 / })
+    .first()
+    .click();
   const dialog = page.getByRole('dialog', { name: /Load details/ });
   await dialog.getByLabel('Load ID', { exact: true }).fill('LD-CEO-8D');
   await dialog.getByLabel('Trailer ID', { exact: true }).fill('TR-CEO-8D');
+  await dialog.getByRole('textbox', { name: 'Deadhead miles', exact: true }).fill('42');
+  await dialog.getByRole('textbox', { name: 'Loaded miles', exact: true }).fill('812');
   await dialog.getByLabel('LOT PU date').fill('2026-11-06');
   await dialog.getByLabel('LOT Del date').fill('2026-11-14');
   await dialog.getByRole('button', { name: 'Save load details' }).click();
   await expect(
     ceo.getByRole('alert').filter({ hasText: 'Load LD-CEO-8D spans 8 days' }),
   ).toBeVisible();
-  await ceo.getByRole('button', { name: /load[s]? over 7 days/ }).click();
-  await ceo.getByRole('searchbox', { name: 'Search loads' }).fill('LD-CEO-8D');
-  const load = ceo.getByRole('row').filter({ hasText: 'LD-CEO-8D' });
+  await expect(table.locator('tbody tr').first()).toContainText('LD-CEO-8D');
+  await ceo.getByRole('button', { name: 'Over 7 days' }).click();
+  await ceo.getByRole('searchbox', { name: 'Search loads' }).fill('TR-CEO-8D');
+  const load = table.getByRole('row').filter({ hasText: 'LD-CEO-8D' });
+  const link = load.getByRole('link', { name: /Open load LD-CEO-8D in Datatruck/ });
+  await expect(link).toHaveAttribute('href', '/api/loads/datatruck?loadId=LD-CEO-8D');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(load.getByRole('cell').last()).toHaveText('$1,345.00');
+  await expect(load.getByRole('cell', { name: '42', exact: true })).toBeVisible();
+  await expect(load.getByRole('cell', { name: '812', exact: true })).toBeVisible();
   await expect(load.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);
-  await expect(load.getByText(/8 days from pickup to delivery/)).toBeVisible();
+  await expect(load.getByTitle(/8 days from pickup to delivery/)).toBeVisible();
+  const dispatcher = ceo.getByRole('combobox', { name: 'Dispatcher', exact: true });
+  await dispatcher.click();
+  await ceo.getByRole('option', { name: 'Frank', exact: true }).click();
+  await expect(ceo.getByText('No matching loads', { exact: true })).toBeVisible();
+  await dispatcher.click();
+  await ceo.getByRole('option', { name: 'Magnus', exact: true }).click();
+  await expect(load).toBeVisible();
   await ceo.setViewportSize({ width: 390, height: 844 });
   const card = ceo.getByRole('article').filter({ hasText: 'LD-CEO-8D' });
   await expect(card.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);

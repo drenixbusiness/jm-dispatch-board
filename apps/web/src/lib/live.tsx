@@ -202,7 +202,6 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             const by = String(d?.by ?? '');
             const fields = (d?.fields as string[] | undefined) ?? [];
             warnOnLoadChange(row, d);
-            void qc.invalidateQueries({ queryKey: ['loads', 'board'] });
             replaceRow(row);
             // A truck returning from Upcoming was absent from this viewer's board.
             if (
@@ -240,7 +239,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             break;
           case 'gross.updated': {
             void qc.invalidateQueries({ queryKey: ['gross'] });
-            void qc.invalidateQueries({ queryKey: ['loads', 'gross'] });
+            if (seesLoads) void qc.invalidateQueries({ queryKey: ['loads'] });
             if (seesLoads) void qc.invalidateQueries({ queryKey: ['dashboard'] });
             const row = d?.row as GrossDaily | undefined;
             if (row) warnOnLoadChange(row, d);

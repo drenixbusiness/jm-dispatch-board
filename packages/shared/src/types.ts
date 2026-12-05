@@ -188,14 +188,17 @@ export interface LoadListRow extends Partial<LoadDetails> {
   load_id: string;
   truck_id: string;
   driver: string;
-  unit: string;
   dispatcher: string;
-  /** Present on rows from daily Gross. */
-  work_day?: string;
+  work_day: string;
+  price: number | null;
 }
 
 export interface LoadsResponse {
   items: LoadListRow[];
+  dispatchers: string[];
+  page: number;
+  page_size: number;
+  total: number;
 }
 
 export interface AlertItem {
