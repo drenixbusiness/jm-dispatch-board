@@ -111,3 +111,19 @@ export function splitDrivers(value: string): string[] {
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 }
+
+/**
+ * The load numbers in a Load ID as the team types it: "# 0927028" -> ["0927028"],
+ * "5179830 // 5179834" -> ["5179830", "5179834"], "/0115239" -> ["0115239"]. A number is a run of
+ * letters, digits and inner dashes with at least 4 digits (leading zeros kept: Datatruck keeps
+ * them). Text with no such number gives []. At most 5, in order, without repeats.
+ */
+export function loadNumbers(value: string): string[] {
+  const out: string[] = [];
+  for (const raw of value.split(/[^A-Za-z0-9-]+/)) {
+    const token = raw.replace(/^-+|-+$/g, '');
+    if ((token.match(/\d/g)?.length ?? 0) >= 4 && !out.includes(token)) out.push(token);
+    if (out.length === 5) break;
+  }
+  return out;
+}

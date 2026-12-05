@@ -19,6 +19,7 @@ import {
   grossPutSchema,
   isoDay,
   isValidDay,
+  loadNumbers,
   loginSchema,
   modeSchema,
   mondayOf,
@@ -346,14 +347,36 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   const loadMessage = (reply: FastifyReply, status: number, text: string) =>
     reply.code(status).type('text/plain').send(text);
-  const redirectDatatruck = async (reply: FastifyReply, loadId: string) => {
+  /**
+   * What to look up in Datatruck for a saved Load ID. The team types decorations and several loads
+   * in one cell ("# 0927028", "5179830 // 5179834"), while Datatruck keeps bare numbers: the exact
+   * text first (some loads are stored with a slash), then each load number in it. A link for one
+   * load of several names it (`part`), which must be one of the saved text's numbers.
+   */
+  const datatruckCandidates = (saved: string, part?: string): string[] => {
+    const numbers = loadNumbers(saved);
+    if (part !== undefined) return numbers.includes(part) ? [part] : [];
+    return [saved, ...numbers.filter((n) => n !== saved)];
+  };
+  const redirectDatatruck = async (reply: FastifyReply, saved: string, part?: string) => {
     if (!ctx.datatruck) return loadMessage(reply, 503, 'Datatruck is not connected.');
-    const result = await ctx.datatruck.lookup(loadId);
+    const candidates = datatruckCandidates(saved, part);
+    if (candidates.length === 0)
+      return loadMessage(reply, 404, 'This load has changed. Open the latest load in JM Board.');
+    let result: Awaited<ReturnType<typeof ctx.datatruck.lookup>> = { kind: 'missing' };
+    for (const id of candidates) {
+      result = await ctx.datatruck.lookup(id);
+      if (result.kind !== 'missing') break;
+    }
     switch (result.kind) {
       case 'found':
         return reply.redirect(result.url);
       case 'missing':
-        return loadMessage(reply, 404, 'This Load ID was not found in Datatruck.');
+        return loadMessage(
+          reply,
+          404,
+          `Load ${candidates.length > 1 ? candidates.slice(1).join(', ') : candidates[0]} was not found in Datatruck.`,
+        );
       case 'ambiguous':
         return loadMessage(reply, 409, 'More than one load matches this ID in Datatruck.');
       case 'unavailable':
@@ -363,18 +386,24 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   app.get('/api/loads/datatruck', async (req, reply) => {
     need(req, 'loads.view');
-    const { loadId } = z.object({ loadId: z.string().min(1).max(512) }).parse(req.query);
+    const { loadId, part } = z
+      .object({ loadId: z.string().min(1).max(512), part: z.string().min(1).max(60).optional() })
+      .parse(req.query);
     reply.header('cache-control', 'no-store');
     if (!ctx.insights.hasSavedLoad(loadId))
       return loadMessage(reply, 404, 'This Load ID was not found in Gross.');
-    return redirectDatatruck(reply, loadId);
+    return redirectDatatruck(reply, loadId, part);
   });
 
   app.get('/api/datatruck/open/:truckId', async (req, reply) => {
     const viewer = need(req, 'board.view');
     const { truckId } = z.object({ truckId: z.string().max(20) }).parse(req.params);
-    const { day, loadId } = z
-      .object({ day: isoDay.optional(), loadId: z.string().min(1).max(60) })
+    const { day, loadId, part } = z
+      .object({
+        day: isoDay.optional(),
+        loadId: z.string().min(1).max(60),
+        part: z.string().min(1).max(60).optional(),
+      })
       .parse(req.query);
     reply.header('cache-control', 'no-store');
     let saved: string | undefined;
@@ -389,7 +418,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     }
     if (!saved || saved !== loadId)
       return loadMessage(reply, 404, 'This load has changed. Open the latest load in JM Board.');
-    return redirectDatatruck(reply, loadId);
+    return redirectDatatruck(reply, loadId, part);
   });
 
   app.get('/api/dashboard', async (req, reply) => {

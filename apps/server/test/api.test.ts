@@ -575,6 +575,61 @@ describe('CEO Loads and Datatruck', () => {
       redirect: 'error',
     });
   });
+
+  it('opens Load IDs typed with "#", "/" or two loads in one cell by their bare numbers', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    const save = api.ctx.db.prepare(
+      `INSERT INTO archive_entries(week, work_day, grp, driver, unit, load_ref)
+       VALUES ('2026-10-26', '2026-10-28', 'Magnus', 'Driver', '99', ?)`,
+    );
+    for (const text of ['# 0927028', '5179830 // 5179834', '5150661 / 5170818']) save.run(text);
+    // Datatruck keeps bare numbers; 5150661 and 5170818 are not there.
+    const orders: Record<string, number> = { '0927028': 24204, '5179830': 24623, '5179834': 24624 };
+    const request = vi.fn<typeof fetch>(async (url) => {
+      const [f] = JSON.parse(new URL(String(url)).searchParams.get('filter') ?? '[]') as {
+        value: string;
+      }[];
+      const id = f ? orders[f.value] : undefined;
+      return Response.json(
+        id ? { count: 1, results: [{ id, load_id: f?.value }] } : { count: 0, results: [] },
+      );
+    });
+    api.ctx.datatruck = new Datatruck('test-workspace', 'test-token', undefined, request);
+    const open = (q: Record<string, string>) =>
+      api.call('GET', `/api/loads/datatruck?${new URLSearchParams(q)}`, { auth: ceo });
+    const detail = 'https://app.datatruck.io/load-management/load-detail/';
+
+    const hash = await open({ loadId: '# 0927028' });
+    expect(hash.status).toBe(302);
+    expect(hash.headers.location).toBe(`${detail}24204`);
+    // two loads in one cell: each link names its load
+    for (const [part, id] of [
+      ['5179830', 24623],
+      ['5179834', 24624],
+    ] as const) {
+      const r = await open({ loadId: '5179830 // 5179834', part });
+      expect(r.headers.location).toBe(`${detail}${id}`);
+    }
+    // a part that is not in the saved text is refused without asking Datatruck
+    const calls = request.mock.calls.length;
+    expect((await open({ loadId: '5179830 // 5179834', part: '0927028' })).status).toBe(404);
+    expect(request.mock.calls.length).toBe(calls);
+    // not in Datatruck: the exact text, then each number, then 404
+    const asked = () =>
+      request.mock.calls.map(
+        ([url]) =>
+          (
+            JSON.parse(new URL(String(url)).searchParams.get('filter') ?? '[]') as {
+              value: string;
+            }[]
+          )[0]?.value,
+      );
+    const before = asked().length;
+    const missing = await open({ loadId: '5150661 / 5170818' });
+    expect(missing.status).toBe(404);
+    expect(asked().slice(before)).toEqual(['5150661 / 5170818', '5150661', '5170818']);
+  });
 });
 
 describe('gross', () => {

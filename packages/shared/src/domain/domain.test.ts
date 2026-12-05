@@ -28,6 +28,7 @@ import {
   parseMoney,
   planReach,
   splitDrivers,
+  loadNumbers,
   validateTruckChanges,
   zonedToUtc,
   type Action,
@@ -301,6 +302,20 @@ describe('permission matrix (every cell of 6.6)', () => {
   });
   it('identity fields are never editable through the state route', () => {
     for (const r of ROLES) expect(checkTruckEdit(actor(r, 'D1'), own, ['driver'])).toBe('PERM-001');
+  });
+});
+
+describe('loadNumbers', () => {
+  it('finds the load numbers the team types around and between', () => {
+    expect(loadNumbers('# 0927028')).toEqual(['0927028']);
+    expect(loadNumbers('/0115239')).toEqual(['0115239']);
+    expect(loadNumbers('5150661 / 5170818')).toEqual(['5150661', '5170818']);
+    expect(loadNumbers('5179830 // 5179834')).toEqual(['5179830', '5179834']);
+    expect(loadNumbers('5177570')).toEqual(['5177570']);
+    expect(loadNumbers('LD-4400012, 4400012')).toEqual(['LD-4400012', '4400012']);
+    // short numbers and words are not load numbers
+    expect(loadNumbers('LD/12 & 3')).toEqual([]);
+    expect(loadNumbers('TONU')).toEqual([]);
   });
 });
 

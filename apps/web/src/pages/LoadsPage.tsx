@@ -1,7 +1,13 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { formatDayUS, formatMoney, type LoadListRow, type LoadsResponse } from '@jm/shared';
+import {
+  formatDayUS,
+  formatMoney,
+  loadNumbers,
+  type LoadListRow,
+  type LoadsResponse,
+} from '@jm/shared';
 import { DateField } from '../components/DateField';
 import { LoadTrailerId } from '../components/LoadDetails';
 import { Select } from '../components/Select';
@@ -24,18 +30,47 @@ const HEADINGS = [
 ];
 const NO_FILTERS = { dispatcher: '', from: '', to: '' };
 
+const LINK =
+  'focus-ring mono flex min-h-11 min-w-0 items-center gap-1 rounded font-semibold text-accent underline underline-offset-2 [overflow-wrap:anywhere] hover:decoration-2 md:min-h-9 md:py-2';
+
 function LoadId({ id }: { id: string }) {
+  // The team types several loads in one cell ("5150661 / 5170818"): each opens on its own.
+  const numbers = loadNumbers(id);
+  if (numbers.length < 2)
+    return (
+      <a
+        href={`/api/loads/datatruck?${new URLSearchParams({ loadId: id })}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`${LINK} md:px-3`}
+        aria-label={`Open load ${id} in Datatruck (new tab)`}
+      >
+        <span>{id}</span>
+        <ArrowUpRight size={13} aria-hidden className="shrink-0" />
+      </a>
+    );
   return (
-    <a
-      href={`/api/loads/datatruck?${new URLSearchParams({ loadId: id })}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="focus-ring mono flex min-h-11 min-w-0 items-center gap-1 rounded font-semibold text-accent underline underline-offset-2 [overflow-wrap:anywhere] hover:decoration-2 md:min-h-9 md:px-3 md:py-2"
-      aria-label={`Open load ${id} in Datatruck (new tab)`}
-    >
-      <span>{id}</span>
-      <ArrowUpRight size={13} aria-hidden className="shrink-0" />
-    </a>
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 md:px-3">
+      {numbers.map((n, i) => (
+        <span key={n} className="flex items-center gap-x-1.5">
+          {i > 0 && (
+            <span aria-hidden className="text-muted">
+              /
+            </span>
+          )}
+          <a
+            href={`/api/loads/datatruck?${new URLSearchParams({ loadId: id, part: n })}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={LINK}
+            aria-label={`Open load ${n} in Datatruck (new tab)`}
+          >
+            <span>{n}</span>
+            <ArrowUpRight size={13} aria-hidden className="shrink-0" />
+          </a>
+        </span>
+      ))}
+    </span>
   );
 }
 

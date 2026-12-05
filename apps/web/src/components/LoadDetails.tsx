@@ -1,6 +1,12 @@
 import { AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { lazy, Suspense, type ComponentProps } from 'react';
-import { formatDayUS, loadWarningDays, MAX_LOAD_DAYS, type LoadDetails } from '@jm/shared';
+import {
+  formatDayUS,
+  loadNumbers,
+  loadWarningDays,
+  MAX_LOAD_DAYS,
+  type LoadDetails,
+} from '@jm/shared';
 import { useMe } from '../lib/auth';
 
 export type LoadData = Partial<LoadDetails> & { load?: string; miles?: number | null };
@@ -48,20 +54,33 @@ export function DatatruckLink({
 }) {
   const { datatruck_links } = useMe();
   if (!datatruck_links || !loadId) return null;
-  const query = new URLSearchParams({ loadId });
-  if (day) query.set('day', day);
+  // Several loads typed in one cell ("5179830 // 5179834"): one link per load.
+  const numbers = loadNumbers(loadId);
+  const parts: (string | undefined)[] = numbers.length > 1 ? numbers : [undefined];
   return (
-    <a
-      href={`/api/datatruck/open/${encodeURIComponent(truckId)}?${query}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="focus-ring inline-flex w-fit max-w-full items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-accent underline-offset-2 hover:underline max-sm:min-h-10"
-      aria-label={`Open load ${loadId} in Datatruck (new tab)`}
-      title={compact ? 'Open in Datatruck' : undefined}
-    >
-      {!compact && <span>Open in Datatruck</span>}
-      <ArrowUpRight size={compact ? 16 : 13} aria-hidden className="shrink-0" />
-    </a>
+    <span className="inline-flex max-w-full flex-wrap items-center gap-x-1">
+      {parts.map((part) => {
+        const query = new URLSearchParams({ loadId });
+        if (day) query.set('day', day);
+        if (part) query.set('part', part);
+        const name = part ?? loadId;
+        return (
+          <a
+            key={name}
+            href={`/api/datatruck/open/${encodeURIComponent(truckId)}?${query}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="focus-ring inline-flex w-fit max-w-full items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-accent underline-offset-2 hover:underline max-sm:min-h-10"
+            aria-label={`Open load ${name} in Datatruck (new tab)`}
+            title={compact ? `Open ${part ? `load ${part}` : 'in'} Datatruck` : undefined}
+          >
+            {!compact && <span>{part ? `Open ${part}` : 'Open in Datatruck'}</span>}
+            {compact && part && <span className="mono text-[10px]">{part.slice(-3)}</span>}
+            <ArrowUpRight size={compact ? 16 : 13} aria-hidden className="shrink-0" />
+          </a>
+        );
+      })}
+    </span>
   );
 }
 
