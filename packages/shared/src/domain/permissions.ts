@@ -39,6 +39,7 @@ export type Action =
   | 'gross.view'
   | 'gross.edit'
   | 'gross.history'
+  | 'loads.view'
   | 'ceo.dashboard'
   | 'ref.manage'
   | 'users.manage'
@@ -63,6 +64,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // dispatch: own group, current week. Checked in checkGrossEdit.
   'gross.edit': ['dispatch', 'admin', 'ceo'],
   'gross.history': ADMINS,
+  'loads.view': ADMINS,
   'ceo.dashboard': ADMINS,
   'ref.manage': ADMINS,
   'users.manage': ADMINS,

@@ -36,7 +36,7 @@ import { PHONE, useMedia, useSizeClass } from '../lib/media';
 import { useTheme } from '../lib/theme';
 import { initialsOf, titleCase, TopBar } from './Shell';
 import { StatusPill } from './StatusPill';
-import { BoardLoadDialog, LoadDateWarning, LoadSummary } from './LoadDetails';
+import { BoardLoadDialog, DatatruckLink, LoadDateWarning, LoadSummary } from './LoadDetails';
 
 type Tab = 'all' | 'att' | 'roll' | 'ready' | 'off';
 const TABS: [Tab, string][] = [
@@ -892,6 +892,7 @@ function TruckPanel({
             )}
           </span>
           <LoadSummary data={t} />
+          <DatatruckLink truckId={t.truck_id} loadId={t.load} />
         </span>
       </div>
       {editingLoad && <BoardLoadDialog truck={t} onClose={() => setEditingLoad(false)} />}

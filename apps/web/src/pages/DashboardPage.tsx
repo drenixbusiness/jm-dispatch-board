@@ -4,12 +4,13 @@
  * by dispatcher group. Plan rules are in DECISIONS.md (weekly plan prorated by days).
  */
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDownRight, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   formatDayUS,
   formatMoney,
+  loadWarningDays,
   type DashboardResponse,
   type DriverGross,
   type PlanSummary,
@@ -17,6 +18,7 @@ import {
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
+import { useLive } from '../lib/live';
 
 function Tile({
   label,
@@ -153,6 +155,7 @@ function DriverList({
 }
 
 export function DashboardPage() {
+  const live = useLive();
   const [weekMode, setWeekMode] = useState<'week' | 'last_week'>('week');
   const q = useQuery({
     queryKey: ['dashboard'],
@@ -168,6 +171,12 @@ export function DashboardPage() {
       </>
     );
   const d = q.data;
+  const lateLoads =
+    live.board?.trucks.filter((row) => row.load && loadWarningDays(row) !== null).length ?? 0;
+  const leaders = d.by_dispatcher
+    .filter((r) => r.dispatcher_id && r.week > 0)
+    .sort((a, b) => b.week - a.week || a.dispatcher.localeCompare(b.dispatcher))
+    .slice(0, 3);
   const f = d.fleet;
   const wk = weekMode === 'week' ? d.week : d.last_week;
   const wkName = weekMode === 'week' ? 'this week' : 'last week';
@@ -180,6 +189,15 @@ export function DashboardPage() {
         className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-4 pt-2 sm:px-6 sm:pb-6"
         data-testid="dashboard"
       >
+        {lateLoads > 0 && (
+          <Link
+            to="/loads?late=1"
+            className="focus-ring flex items-center gap-2 rounded-[14px] bg-danger-soft px-3 py-2.5 font-medium text-danger"
+          >
+            <AlertTriangle size={16} aria-hidden /> {lateLoads}{' '}
+            {lateLoads === 1 ? 'Board load' : 'Board loads'} over 7 days
+          </Link>
+        )}
         <h2 className={heading}>Fleet now</h2>
         <section
           aria-label="Fleet now"
@@ -221,6 +239,34 @@ export function DashboardPage() {
           <PlanBar s={d.week} title="Plan this week (to date)" />
           <PlanBar s={d.last_week} title="Plan last week" />
           <PlanBar s={d.month} title={`Plan ${d.month.label} (to date)`} />
+        </section>
+
+        <section className="panel p-4" aria-labelledby="dispatcher-leaders">
+          <h2 id="dispatcher-leaders" className="font-semibold">
+            Top 3 dispatchers
+          </h2>
+          <p className="mt-0.5 text-[12px] text-muted">Gross this week</p>
+          {leaders.length > 0 ? (
+            <ol className="mt-3 grid gap-2 sm:grid-cols-3" data-testid="dispatcher-leaders">
+              {leaders.map((r, rank) => (
+                <li
+                  key={r.dispatcher_id}
+                  className="flex min-w-0 items-center gap-2 rounded-[12px] bg-[var(--chip)] px-3 py-2"
+                >
+                  <span className="mono text-[12px] text-muted">{rank + 1}</span>
+                  <span
+                    className="min-w-0 flex-1 truncate font-medium"
+                    title={titleCase(r.dispatcher)}
+                  >
+                    {titleCase(r.dispatcher)}
+                  </span>
+                  <span className="mono whitespace-nowrap text-[13px]">{money(r.week)}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="mt-2 text-muted">No Gross entered this week.</p>
+          )}
         </section>
 
         <div className="flex flex-wrap items-center justify-between gap-2">

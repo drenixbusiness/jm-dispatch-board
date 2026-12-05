@@ -224,6 +224,7 @@ describe('permission matrix (every cell of 6.6)', () => {
     'gross.view': [Y, N, N, Y, Y],
     'gross.edit': [Y, N, N, Y, Y],
     'gross.history': [N, N, N, Y, Y],
+    'loads.view': [N, N, N, Y, Y],
     'ceo.dashboard': [N, N, N, Y, Y],
     'admin.metrics': [N, N, N, Y, N],
     'ref.manage': [N, N, N, Y, Y],

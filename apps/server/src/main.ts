@@ -10,6 +10,7 @@ import pino from 'pino';
 import { ConfigError, describeConfig, loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { createOpsLog, REDACT_PATHS } from './core/opslog.js';
+import { Datatruck } from './core/datatruck.js';
 import { createRealClient, type SheetsClient } from './sheets/client.js';
 import { buildApp } from './http/app.js';
 import { createContext, startBackground } from './boot.js';
@@ -111,6 +112,12 @@ async function main(): Promise<void> {
       mutatingPerMinute: Number(process.env.JM_MUTATING_PER_MINUTE ?? 240),
     },
   });
+  if (!fakeMode && cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN && cfg.DATATRUCK_LOAD_PATH)
+    ctx.datatruck = new Datatruck(
+      cfg.DATATRUCK_COMPANY,
+      cfg.DATATRUCK_API_TOKEN,
+      cfg.DATATRUCK_LOAD_PATH,
+    );
   const localRows = ctx.engine.loadLocalState();
   log.info(
     'startup',

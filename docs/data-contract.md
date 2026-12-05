@@ -39,10 +39,10 @@ Visible: `Today`, `Yesterday`, `Gross`, `validation`. Technical: `Trucks`, `Driv
 | S          | Trailer ID     | text, max 60, required for a new or changed Load ID                    |
 | T          | Deadhead Miles | positive whole number for new entries                                  |
 | U          | Loaded Miles   | whole number, requires positive Deadhead Miles when edited             |
-| V          | Pickup Date    | ISO calendar date (YYYY-MM-DD)                                         |
-| W          | Delivery Date  | ISO calendar date, on or after pickup                                  |
+| V          | LOT PU date    | ISO calendar date (YYYY-MM-DD)                                         |
+| W          | LOT Del date   | ISO calendar date, on or after pickup                                  |
 
-Header counters are **formulas** over column F. Rows with status `UPCOMING` belong to the UPCOMING section. A truck row's group is decided by `dispatcher_id`. Pickup and delivery over seven calendar days apart display a red warning and can still be saved.
+Header counters are **formulas** over column F. Rows with status `UPCOMING` belong to the UPCOMING section. A truck row's group is decided by `dispatcher_id`. When the two load dates are more than seven calendar days apart, the Trailer ID turns red. The web app also shows a warning and accepts the load details.
 
 **Yesterday**: same columns A–W, read-only, rendered from the last snapshot. **Snapshots**: `snap_day, truck_id, status, row_json, taken_late`, append-only.
 

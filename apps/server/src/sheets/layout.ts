@@ -148,7 +148,7 @@ export const LEGACY_TRUCK_ID_COL = 0;
 /** ...and the trucks started at row 5. */
 export const LEGACY_FIRST_DATA_ROW = 5;
 /** Version of the Today / Yesterday look. A new value makes the server re-apply it once. */
-export const SHEET_LAYOUT_VERSION = 'today-v3';
+export const SHEET_LAYOUT_VERSION = 'today-v4';
 
 /** Fields that people may edit by hand in SHEET mode. */
 export const TODAY_WORKING_COLS = WORKING_FIELDS;
@@ -180,8 +180,8 @@ export const TODAY_HEADER_LABELS: string[] = [
   'Trailer ID',
   'Deadhead Miles',
   'Loaded Miles',
-  'Pickup Date',
-  'Delivery Date',
+  'LOT PU date',
+  'LOT Del date',
 ];
 
 export const TRUCK_ID_RE = /^T\d{3,}$/;

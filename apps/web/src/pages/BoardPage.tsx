@@ -159,6 +159,7 @@ export function BoardPage() {
             remote={live.remote}
             onEdit={(t, field, v) => void live.editCell(t, field, v)}
             onEditLoad={setEditingLoad}
+            showDatatruck={me.datatruck_links}
             focusGroup={group}
             hideGross={!can(me.user.role, 'gross.view')}
             testId="board-grid"

@@ -27,7 +27,7 @@ import {
   type GrossWeekResponse,
 } from '@jm/shared';
 import { GroupTitle, useViewWidth } from '../components/GroupTitle';
-import { LoadSummary } from '../components/LoadDetails';
+import { DatatruckLink, LoadSummary } from '../components/LoadDetails';
 import { LoadDetailsDialog } from '../components/LoadDetailsDialog';
 import { Select, type SelectOption } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
@@ -348,14 +348,17 @@ export function GrossPage() {
     e: GrossDaily | undefined,
     big = false,
   ) => (
-    <button
-      type="button"
-      aria-label={`Load details ${t.truck_id} ${d}`}
-      className={`btn btn-sm min-w-0 justify-start text-left ${big ? 'col-span-2 min-h-11' : 'w-full'}`}
-      onClick={() => setEditingLoad({ day: d, truck: t.truck_id, unit: t.unit })}
-    >
-      <LoadSummary data={{ ...e, load: e?.load_ref }} compact={!big} empty="Load details" />
-    </button>
+    <div className={`min-w-0 ${big ? 'col-span-2' : ''}`}>
+      <button
+        type="button"
+        aria-label={`Load details ${t.truck_id} ${d}`}
+        className={`btn btn-sm w-full min-w-0 justify-start text-left ${big ? 'min-h-11' : ''}`}
+        onClick={() => setEditingLoad({ day: d, truck: t.truck_id, unit: t.unit })}
+      >
+        <LoadSummary data={{ ...e, load: e?.load_ref }} compact={!big} empty="Load details" />
+      </button>
+      {e?.load_ref && <DatatruckLink truckId={t.truck_id} loadId={e.load_ref} day={d} />}
+    </div>
   );
   const loadDialog = editingLoad && (
     <LoadDetailsDialog

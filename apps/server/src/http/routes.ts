@@ -32,6 +32,7 @@ import {
   truckPatchSchema,
   type Action,
   type BoardResponse,
+  type LoadsResponse,
   type MeResponse,
   type MetricsResponse,
   type TruckRow,
@@ -117,7 +118,12 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
         { action: 'auth.login', actor: user.username, request_id: req.id },
         'login ok',
       );
-      const me: MeResponse = { user: admin.publicUser(user), csrf, mode: state.mode };
+      const me: MeResponse = {
+        user: admin.publicUser(user),
+        csrf,
+        mode: state.mode,
+        datatruck_links: !!ctx.datatruck,
+      };
       return reply.send(me);
     },
   );
@@ -155,6 +161,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
         user: admin.publicUser(updated),
         csrf: req.session?.csrf,
         mode: state.mode,
+        datatruck_links: !!ctx.datatruck,
       });
     },
   );
@@ -165,6 +172,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       user: admin.publicUser(u),
       csrf: req.session?.csrf ?? '',
       mode: state.mode,
+      datatruck_links: !!ctx.datatruck,
     };
     return reply.send(me);
   });
@@ -316,6 +324,49 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
   });
 
   // ------------------------------------------------------------- CEO / admin insights
+  app.get('/api/loads', async (req, reply) => {
+    need(req, 'loads.view');
+    const { source } = z
+      .object({ source: z.enum(['board', 'gross']).default('board') })
+      .parse(req.query);
+    return reply.send({ items: service.listLoads(source) } satisfies LoadsResponse);
+  });
+
+  app.get('/api/datatruck/open/:truckId', async (req, reply) => {
+    const viewer = need(req, 'board.view');
+    const { truckId } = z.object({ truckId: z.string().max(20) }).parse(req.params);
+    const { day, loadId } = z
+      .object({ day: isoDay.optional(), loadId: z.string().min(1).max(60) })
+      .parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const message = (status: number, text: string) =>
+      reply.code(status).type('text/plain').send(text);
+    let saved: string | undefined;
+    if (day) {
+      if (!isValidDay(day)) return message(404, 'The load could not be found.');
+      if (!canSeeGross(viewer, state.grossGroupOf(truckId))) throw new AppError('PERM-003');
+      saved = service.getGross(day, truckId)?.load_ref;
+    } else {
+      const truck = state.rows.get(truckId);
+      if (truck && !state.canSeeRow(viewer.role, truck)) throw new AppError('PERM-003');
+      saved = truck?.load;
+    }
+    if (!saved || saved !== loadId)
+      return message(404, 'This load has changed. Open the latest load in JM Board.');
+    if (!ctx.datatruck) return message(503, 'Datatruck is not connected.');
+    const result = await ctx.datatruck.lookup(loadId);
+    switch (result.kind) {
+      case 'found':
+        return reply.redirect(result.url);
+      case 'missing':
+        return message(404, 'This Load ID was not found in Datatruck.');
+      case 'ambiguous':
+        return message(409, 'More than one load matches this ID in Datatruck.');
+      case 'unavailable':
+        return message(503, 'Datatruck is temporarily unavailable. Try again shortly.');
+    }
+  });
+
   app.get('/api/dashboard', async (req, reply) => {
     need(req, 'ceo.dashboard');
     const { month } = z

@@ -1,6 +1,7 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { lazy, Suspense, type ComponentProps } from 'react';
-import { formatDayUS, loadSpanDays, MAX_LOAD_DAYS, type LoadDetails } from '@jm/shared';
+import { formatDayUS, loadWarningDays, MAX_LOAD_DAYS, type LoadDetails } from '@jm/shared';
+import { useMe } from '../lib/auth';
 
 export type LoadData = Partial<LoadDetails> & { load?: string; miles?: number | null };
 
@@ -11,14 +12,52 @@ export function LoadDateWarning({
   data: Pick<LoadData, 'pickup_date' | 'delivery_date'>;
   brief?: boolean;
 }) {
-  const days = loadSpanDays(data);
-  if (days === null || days <= MAX_LOAD_DAYS) return null;
+  const days = loadWarningDays(data);
+  if (days === null) return null;
   const message = `${days} days from pickup to delivery (over ${MAX_LOAD_DAYS} days).`;
   return (
     <span title={message} className="inline-flex items-center gap-1 font-medium text-danger">
       <AlertTriangle size={13} className="shrink-0" aria-hidden />
       <span className={brief ? 'sr-only' : undefined}>{message}</span>
     </span>
+  );
+}
+
+export function LoadTrailerId({ data }: { data: Partial<LoadDetails> }) {
+  return (
+    <span className={loadWarningDays(data) !== null ? 'font-semibold text-danger' : undefined}>
+      {data.trailer_id || '—'}
+    </span>
+  );
+}
+
+export function DatatruckLink({
+  truckId,
+  loadId,
+  day,
+  compact = false,
+}: {
+  truckId: string;
+  loadId: string;
+  day?: string;
+  compact?: boolean;
+}) {
+  const { datatruck_links } = useMe();
+  if (!datatruck_links || !loadId) return null;
+  const query = new URLSearchParams({ loadId });
+  if (day) query.set('day', day);
+  return (
+    <a
+      href={`/api/datatruck/open/${encodeURIComponent(truckId)}?${query}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="focus-ring inline-flex w-fit max-w-full items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-accent underline-offset-2 hover:underline max-sm:min-h-10"
+      aria-label={`Open load ${loadId} in Datatruck (new tab)`}
+      title={compact ? 'Open in Datatruck' : undefined}
+    >
+      {!compact && <span>Open in Datatruck</span>}
+      <ArrowUpRight size={compact ? 16 : 13} aria-hidden className="shrink-0" />
+    </a>
   );
 }
 
@@ -38,8 +77,8 @@ export function LoadSummary({
   const mileage =
     miles.join(' · ') || (typeof data.miles === 'number' ? `${data.miles} mi total` : '');
   const dates = [
-    data.pickup_date ? `Pickup ${formatDayUS(data.pickup_date)}` : '',
-    data.delivery_date ? `Delivery ${formatDayUS(data.delivery_date)}` : '',
+    data.pickup_date ? `LOT PU date ${formatDayUS(data.pickup_date)}` : '',
+    data.delivery_date ? `LOT Del date ${formatDayUS(data.delivery_date)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -61,7 +100,12 @@ export function LoadSummary({
     <span className="flex min-w-0 flex-col gap-0.5 text-[12px] text-muted [overflow-wrap:anywhere]">
       <span>
         {data.load || 'No load'}
-        {trailer && ` · ${trailer}`}
+        {trailer && (
+          <>
+            {' '}
+            · Trailer <LoadTrailerId data={data} />
+          </>
+        )}
       </span>
       {mileage && <span>{mileage}</span>}
       {dates && <span>{dates}</span>}

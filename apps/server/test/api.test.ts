@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { getMeta, setMeta } from '../src/db.js';
+import { Datatruck } from '../src/core/datatruck.js';
 import { makeApi, ORIGIN, PW, uuid, type Api } from './api-harness.js';
 import { IDS } from './harness.js';
 import {
@@ -370,6 +371,126 @@ describe('load details', () => {
     expect(row?.slice(4)).toEqual(['0007', 10, 190, '2026-10-30', '2026-11-07']);
     await api.ctx.engine.readOnce();
     expect(api.ctx.state.rows.get('T001')).toMatchObject(changes);
+  });
+});
+
+describe('CEO Loads and Datatruck', () => {
+  it('shows the Board and weekly Gross loads separately to the CEO and admin', async () => {
+    const api = await makeApi();
+    const dispatcher = await api.login('magnus');
+    const dates = { pickup_date: '2026-11-06', delivery_date: '2026-11-14' };
+    expect(
+      (await patch(api, dispatcher, 'T001', { load: 'BOARD-LD', trailer_id: 'TR-1', ...dates }))
+        .status,
+    ).toBe(200);
+    for (const day of ['2026-11-06', '2026-10-30']) {
+      expect(
+        (
+          await api.call('PUT', `/api/gross/${day}/T001`, {
+            auth: await api.login('ceo'),
+            body: { request_id: uuid(), load_ref: `GROSS-${day}`, trailer_id: 'TR-2', ...dates },
+          })
+        ).status,
+      ).toBe(200);
+    }
+    for (const role of ['ceo', 'admin']) {
+      const auth = await api.login(role);
+      const board = await api.call('GET', '/api/loads', { auth });
+      expect(board.status).toBe(200);
+      expect(board.body.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            truck_id: 'T001',
+            load_id: 'BOARD-LD',
+            trailer_id: 'TR-1',
+            ...dates,
+          }),
+        ]),
+      );
+      const gross = await api.call('GET', '/api/loads?source=gross', { auth });
+      expect(gross.status).toBe(200);
+      expect(gross.body.items).toEqual([
+        expect.objectContaining({
+          truck_id: 'T001',
+          load_id: 'GROSS-2026-11-06',
+          work_day: '2026-11-06',
+          trailer_id: 'TR-2',
+          ...dates,
+        }),
+      ]);
+    }
+    for (const name of ['magnus', 'dave', 'avaz']) {
+      expect(code(await api.call('GET', '/api/loads', { auth: await api.login(name) }))).toBe(
+        'PERM-003',
+      );
+    }
+  });
+
+  it('only resolves a visible saved load to the correct Datatruck order', async () => {
+    const api = await makeApi();
+    const dispatcher = await api.login('magnus');
+    const updater = await api.login('dave');
+    const load = 'LD/12 & 3';
+    expect((await patch(api, dispatcher, 'T001', { load, trailer_id: 'TR-1' })).status).toBe(200);
+    expect(
+      (
+        await api.call('PUT', '/api/gross/2026-11-06/T001', {
+          auth: dispatcher,
+          body: { request_id: uuid(), load_ref: load, trailer_id: 'TR-2' },
+        })
+      ).status,
+    ).toBe(200);
+    const path = `/api/datatruck/open/T001?${new URLSearchParams({ loadId: load })}`;
+    expect((await api.call('GET', path, { auth: dispatcher })).status).toBe(503);
+    const response = (count: number, load_id = load) =>
+      Response.json({ count, results: [{ id: 123, load_id }] });
+    const request = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => response(2))
+      .mockImplementationOnce(async () => response(1, 'another-load'))
+      .mockImplementationOnce(async () => new Response(null, { status: 429 }))
+      .mockImplementation(async () => response(1));
+    api.ctx.datatruck = new Datatruck(
+      'test-workspace',
+      'test-token',
+      '/load/{orderId}?load={loadId}',
+      request,
+    );
+    expect((await api.call('GET', '/api/auth/me', { auth: dispatcher })).body.datatruck_links).toBe(
+      true,
+    );
+    expect((await api.call('GET', `${path}&day=2026-11-06`, { auth: updater })).status).toBe(403);
+    expect(
+      (await api.call('GET', '/api/datatruck/open/T001?loadId=old', { auth: dispatcher })).status,
+    ).toBe(404);
+    expect(request).not.toHaveBeenCalled();
+    for (const status of [409, 404, 503]) {
+      const reply = await api.call('GET', path, { auth: dispatcher });
+      expect(reply.status).toBe(status);
+      expect(reply.headers.location).toBeUndefined();
+    }
+    const result = await api.call('GET', path, { auth: dispatcher });
+    expect(result.status).toBe(302);
+    expect(result.headers.location).toBe(
+      'https://test-workspace.datatruck.io/load/123?load=LD%2F12%20%26%203',
+    );
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect((await api.call('GET', `${path}&day=2026-11-06`, { auth: dispatcher })).status).toBe(
+      302,
+    );
+    expect(request).toHaveBeenCalledTimes(4);
+    const [url, options] = request.mock.calls[0] ?? [];
+    const endpoint = new URL(String(url));
+    expect(endpoint.origin + endpoint.pathname).toBe(
+      'https://test-workspace.datatruck.io/api/v1/openapi/orders/',
+    );
+    expect(JSON.parse(endpoint.searchParams.get('filter') ?? '')).toEqual([
+      { column: 'load_id', value: load, contains: 'is' },
+    ]);
+    expect(options).toMatchObject({
+      headers: { authorization: 'Token test-token' },
+      redirect: 'error',
+    });
   });
 });
 

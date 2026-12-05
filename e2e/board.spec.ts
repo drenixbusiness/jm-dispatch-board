@@ -70,11 +70,13 @@ test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
   await expect(dialog.getByRole('alert')).toContainText('greater than zero');
   await deadhead.fill('15');
   await loaded.fill('410');
-  await dialog.getByLabel('Pickup date').fill('2026-10-30');
-  await dialog.getByLabel('Delivery date').fill('2026-11-06');
+  await dialog.getByLabel('LOT PU date').fill('2026-10-30');
+  await dialog.getByLabel('LOT Del date').fill('2026-11-06');
   await expect(dialog.getByText(/over 7 days/)).toHaveCount(0);
-  await dialog.getByLabel('Delivery date').fill('2026-11-07');
+  await expect(trailer).not.toHaveClass(/text-danger/);
+  await dialog.getByLabel('LOT Del date').fill('2026-11-07');
   await expect(dialog.getByText(/8 days from pickup to delivery/)).toBeVisible();
+  await expect(trailer).toHaveClass(/text-danger/);
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(
@@ -90,7 +92,7 @@ test('keyboard: arrows, Enter to edit, Enter to save', async ({ page }) => {
   await expect.poll(() => sheetCell(page, 'T008', 'S')).toBe('0007');
   await expect.poll(() => sheetCell(page, 'T008', 'U')).toBe(410);
   await loadCell.click();
-  await dialog.getByLabel('Delivery date').fill('2026-11-06');
+  await dialog.getByLabel('LOT Del date').fill('2026-11-06');
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(loadCell.getByText(/over 7 days/)).toHaveCount(0);
@@ -151,6 +153,59 @@ test('read-only by role: a dispatch user cannot edit another group', async ({ pa
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: /Load details/ })).toHaveCount(0);
   await expect(other).toHaveAttribute('aria-readonly', 'true');
+});
+
+test('CEO sees the top three dispatchers and a live load-date warning', async ({
+  browser,
+  page,
+}) => {
+  const executive = await browser.newContext();
+  const ceo = await executive.newPage();
+  await login(ceo, 'ceo');
+  await ceo.route('**/api/dashboard', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        by_dispatcher: [
+          { dispatcher_id: 'D1', dispatcher: 'Magnus', week: 100, last_week: 0, month: 100 },
+          { dispatcher_id: 'D2', dispatcher: 'Frank', week: 400, last_week: 0, month: 400 },
+          { dispatcher_id: 'D3', dispatcher: 'Theo', week: 200, last_week: 0, month: 200 },
+          { dispatcher_id: 'D4', dispatcher: 'Dave', week: 300, last_week: 0, month: 300 },
+          { dispatcher_id: null, dispatcher: 'Unassigned', week: 500, last_week: 0, month: 500 },
+        ],
+      },
+    });
+  });
+  await ceo.getByRole('link', { name: 'Dashboard', exact: true }).click();
+  const leaders = ceo.getByRole('region', { name: 'Top 3 dispatchers' }).getByRole('listitem');
+  await expect(leaders).toHaveText([/Frank/, /Dave/, /Theo/]);
+  await ceo.getByRole('link', { name: 'Loads', exact: true }).click();
+  await expect(ceo.getByRole('heading', { name: 'Loads', exact: true })).toBeVisible();
+  await login(page, 'magnus');
+  await expect(page.getByRole('link', { name: 'Loads', exact: true })).toHaveCount(0);
+  await cell(page, 'T001', 'load').click();
+  const dialog = page.getByRole('dialog', { name: /Load details/ });
+  await dialog.getByLabel('Load ID', { exact: true }).fill('LD-CEO-8D');
+  await dialog.getByLabel('Trailer ID', { exact: true }).fill('TR-CEO-8D');
+  await dialog.getByLabel('LOT PU date').fill('2026-11-06');
+  await dialog.getByLabel('LOT Del date').fill('2026-11-14');
+  await dialog.getByRole('button', { name: 'Save load details' }).click();
+  await expect(
+    ceo.getByRole('alert').filter({ hasText: 'Load LD-CEO-8D spans 8 days' }),
+  ).toBeVisible();
+  await ceo.getByRole('button', { name: /load[s]? over 7 days/ }).click();
+  await ceo.getByRole('searchbox', { name: 'Search loads' }).fill('LD-CEO-8D');
+  const load = ceo.getByRole('row').filter({ hasText: 'LD-CEO-8D' });
+  await expect(load.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);
+  await expect(load.getByText(/8 days from pickup to delivery/)).toBeVisible();
+  await ceo.setViewportSize({ width: 390, height: 844 });
+  const card = ceo.getByRole('article').filter({ hasText: 'LD-CEO-8D' });
+  await expect(card.getByText('TR-CEO-8D')).toHaveClass(/text-danger/);
+  await expect(card.getByText('LOT PU date')).toBeVisible();
+  await expect(card.getByText('LOT Del date')).toBeVisible();
+  await executive.close();
 });
 
 test('SHEET mode: banner for everyone, editing disabled, back to NORMAL', async ({ browser }) => {

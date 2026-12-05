@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import {
   ERRORS,
   loadSpanDays,
-  MAX_LOAD_DAYS,
+  loadWarningDays,
   parseMiles,
   TEXT_LIMITS,
   type TruckRow,
@@ -19,8 +19,8 @@ const FIELDS = [
   ['trailer_id', 'Trailer ID'],
   ['deadhead_miles', 'Deadhead miles'],
   ['loaded_miles', 'Loaded miles'],
-  ['pickup_date', 'Pickup date'],
-  ['delivery_date', 'Delivery date'],
+  ['pickup_date', 'LOT PU date'],
+  ['delivery_date', 'LOT Del date'],
 ] as const;
 
 type Draft = Record<(typeof FIELDS)[number][0], string>;
@@ -80,8 +80,8 @@ export function LoadDetailsDialog({
     setError(null);
     try {
       await onSave(changes.load === undefined ? changes : draft);
-      const days = loadSpanDays(draft);
-      if (days !== null && days > MAX_LOAD_DAYS && (changes.pickup_date || changes.delivery_date)) {
+      const days = loadWarningDays(draft);
+      if (days !== null && (changes.pickup_date || changes.delivery_date)) {
         toast({
           title: 'Load saved with a date warning',
           description: `${days} days from pickup to delivery.`,
@@ -128,7 +128,11 @@ export function LoadDetailsDialog({
                 <label htmlFor={id}>{label}</label>
                 <input
                   id={id}
-                  className="input min-h-11 min-w-0 max-w-full text-base disabled:opacity-60 sm:text-sm"
+                  className={`input min-h-11 min-w-0 max-w-full text-base disabled:opacity-60 sm:text-sm ${
+                    f === 'trailer_id' && loadWarningDays(draft) !== null
+                      ? '!border-danger !text-danger'
+                      : ''
+                  }`}
                   type={isDate ? 'date' : 'text'}
                   inputMode={isMiles ? 'numeric' : undefined}
                   maxLength={isMiles ? 20 : TEXT_LIMITS.load}

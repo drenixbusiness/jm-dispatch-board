@@ -34,7 +34,7 @@ import {
 } from '@jm/shared';
 import { cellKey, type CellUi, type RemoteMark } from '../lib/live';
 import { GroupTitle, useViewWidth } from './GroupTitle';
-import { LoadSummary } from './LoadDetails';
+import { DatatruckLink, LoadSummary } from './LoadDetails';
 import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
 
@@ -102,6 +102,7 @@ export interface GridProps {
   remote?: Map<string, RemoteMark>;
   onEdit?: (truckId: string, field: WorkingField, value: string | number | null) => void;
   onEditLoad?: (row: TruckRow) => void;
+  showDatatruck?: boolean;
   /** Group ids that must be expanded (e.g. sidebar jump). */
   focusGroup?: string | null;
   testId?: string;
@@ -426,6 +427,7 @@ export function BoardGrid(p: GridProps) {
                               'cell',
                               c.mono ? 'mono' : '',
                               c.align === 'right' ? 'justify-end' : '',
+                              c.key === 'load' && p.showDatatruck && r.load ? 'min-w-0 flex-1' : '',
                               editable ? 'cell-editable' : 'cell-ro',
                               isFocus ? 'cell-focus' : '',
                               ui?.state === 'failed' ? 'cell-failed' : '',
@@ -547,6 +549,11 @@ export function BoardGrid(p: GridProps) {
                                       </Popover.Content>
                                     </Popover.Portal>
                                   </Popover.Root>
+                                ) : c.key === 'load' && p.showDatatruck && r.load ? (
+                                  <div className="flex items-center pr-1">
+                                    {cell}
+                                    <DatatruckLink truckId={r.truck_id} loadId={r.load} compact />
+                                  </div>
                                 ) : (
                                   cell
                                 )}

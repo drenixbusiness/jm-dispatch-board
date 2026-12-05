@@ -14,13 +14,16 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  BoardResponse,
-  Mode,
-  SyncStatus,
-  TruckChangesInput,
-  TruckRow,
-  WorkingField,
+import {
+  can,
+  loadWarningDays,
+  type BoardResponse,
+  type GrossDaily,
+  type Mode,
+  type SyncStatus,
+  type TruckChangesInput,
+  type TruckRow,
+  type WorkingField,
 } from '@jm/shared';
 import { api, ApiError } from './api';
 import { takeEarlyBoard } from './boot';
@@ -162,9 +165,33 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   // SSE
   const lastStreamId = q.data?.stream_id ?? null;
   const started = useRef(false);
+  const lastLoadWarning = useRef('');
+  const seesLoads = can(me.user.role, 'loads.view');
   useEffect(() => {
     if (lastStreamId === null || started.current) return;
     started.current = true;
+    const warnOnLoadChange = (row: TruckRow | GrossDaily, data: Record<string, unknown> | null) => {
+      if (!seesLoads || data?.by === me.user.username) return;
+      const fields = (data?.fields as string[] | undefined) ?? [];
+      if (
+        !fields.some(
+          (f) => f === 'pickup_date' || f === 'delivery_date' || f === 'load' || f === 'load_ref',
+        )
+      )
+        return;
+      const days = loadWarningDays(row);
+      const load = 'load' in row ? row.load : row.load_ref;
+      if (days === null || !load) return;
+      const stamp = 'updated_at_utc' in row ? row.updated_at_utc : row.updated_at;
+      const warning = `${row.truck_id}|${load}|${stamp}`;
+      if (lastLoadWarning.current === warning) return;
+      lastLoadWarning.current = warning;
+      toast({
+        title: `Load ${load} spans ${days} days`,
+        description: row.trailer_id ? `Trailer ${row.trailer_id}` : undefined,
+        tone: 'error',
+      });
+    };
     const client = new StreamClient(
       (type, data) => {
         const d = data as Record<string, unknown> | null;
@@ -174,6 +201,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             if (!row) return;
             const by = String(d?.by ?? '');
             const fields = (d?.fields as string[] | undefined) ?? [];
+            warnOnLoadChange(row, d);
+            void qc.invalidateQueries({ queryKey: ['loads', 'board'] });
             replaceRow(row);
             // A truck returning from Upcoming was absent from this viewer's board.
             if (
@@ -207,10 +236,16 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           case 'ref.updated':
           case 'resync':
             void qc.invalidateQueries({ queryKey: ['board'] });
+            void qc.invalidateQueries({ queryKey: ['loads'] });
             break;
-          case 'gross.updated':
+          case 'gross.updated': {
             void qc.invalidateQueries({ queryKey: ['gross'] });
+            void qc.invalidateQueries({ queryKey: ['loads', 'gross'] });
+            if (seesLoads) void qc.invalidateQueries({ queryKey: ['dashboard'] });
+            const row = d?.row as GrossDaily | undefined;
+            if (row) warnOnLoadChange(row, d);
             break;
+          }
           case 'alert':
             void qc.invalidateQueries({ queryKey: ['alerts'] });
             break;
@@ -226,7 +261,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       client.stop();
       started.current = false;
     };
-  }, [lastStreamId, me.user.username, qc, replaceRow, flash]);
+  }, [lastStreamId, me.user.username, qc, replaceRow, flash, seesLoads, toast]);
 
   // Expire remote dots after 2 minutes.
   useEffect(() => {

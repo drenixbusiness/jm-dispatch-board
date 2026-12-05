@@ -181,6 +181,21 @@ export interface MeResponse {
   user: PublicUser;
   csrf: string;
   mode: Mode;
+  datatruck_links?: boolean;
+}
+
+export interface LoadListRow extends Partial<LoadDetails> {
+  load_id: string;
+  truck_id: string;
+  driver: string;
+  unit: string;
+  dispatcher: string;
+  /** Present on rows from daily Gross. */
+  work_day?: string;
+}
+
+export interface LoadsResponse {
+  items: LoadListRow[];
 }
 
 export interface AlertItem {

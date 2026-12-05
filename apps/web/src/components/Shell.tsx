@@ -19,6 +19,7 @@ import {
   Menu,
   Monitor,
   Moon,
+  Package,
   Search,
   Settings2,
   Sun,
@@ -292,6 +293,11 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
         )}
 
         <span className={`${sectionCls} mt-2`}>Work</span>
+        {can(me.user.role, 'loads.view') && (
+          <NavItem to="/loads" icon={<Package size={16} />} onNavigate={onNavigate}>
+            Loads
+          </NavItem>
+        )}
         {seesGross && (
           <NavItem to="/gross" icon={<DollarSign size={16} />} onNavigate={onNavigate}>
             Gross

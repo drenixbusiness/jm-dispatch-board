@@ -335,7 +335,10 @@ export function staticLayout(
     addConditionalFormatRule: {
       index: 0,
       rule: {
-        ranges: [range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.pickup_date, TODAY_WIDTH)],
+        ranges: [
+          range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.trailer_id, C.trailer_id + 1),
+          range(id, TODAY_HEADER_ROW, TODAY_MAX_ROW, C.pickup_date, TODAY_WIDTH),
+        ],
         booleanRule: {
           condition: {
             type: 'CUSTOM_FORMULA',

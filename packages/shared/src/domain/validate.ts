@@ -120,6 +120,11 @@ export function loadSpanDays({
 
 export const MAX_LOAD_DAYS = 7;
 
+export function loadWarningDays(data: Parameters<typeof loadSpanDays>[0]): number | null {
+  const days = loadSpanDays(data);
+  return days !== null && days > MAX_LOAD_DAYS ? days : null;
+}
+
 /** Check the resulting row, including dependent fields omitted by a partial edit. */
 export function checkLoadDetails(
   previousLoad: string,

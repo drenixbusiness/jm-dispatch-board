@@ -12,6 +12,7 @@ import type { SyncEngine } from '../sync/engine.js';
 import type { DailyJobs } from '../sync/daily.js';
 import type { Metrics } from '../core/metrics.js';
 import type { Insights } from '../core/insights.js';
+import type { Datatruck } from '../core/datatruck.js';
 
 export interface HttpConfig {
   appOrigin: string;
@@ -41,6 +42,7 @@ export interface AppContext {
   daily: DailyJobs;
   metrics: Metrics;
   insights: Insights;
+  datatruck?: Datatruck;
   /** The server clock (a fixed clock in tests). */
   now: () => Date;
   startedAt: number;

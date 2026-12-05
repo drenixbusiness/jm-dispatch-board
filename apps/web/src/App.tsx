@@ -18,6 +18,7 @@ const pages = {
   gross: () => import('./pages/GrossPage'),
   history: () => import('./pages/GrossHistoryPage'),
   fleet: () => import('./pages/FleetPage'),
+  loads: () => import('./pages/LoadsPage'),
   admin: () => import('./pages/AdminPage'),
   yesterday: () => import('./pages/YesterdayAlerts'),
 };
@@ -25,6 +26,7 @@ const DashboardPage = lazy(() => pages.dashboard().then((m) => ({ default: m.Das
 const GrossPage = lazy(() => pages.gross().then((m) => ({ default: m.GrossPage })));
 const GrossHistoryPage = lazy(() => pages.history().then((m) => ({ default: m.GrossHistoryPage })));
 const FleetPage = lazy(() => pages.fleet().then((m) => ({ default: m.FleetPage })));
+const LoadsPage = lazy(() => pages.loads().then((m) => ({ default: m.LoadsPage })));
 const AdminPage = lazy(() => pages.admin().then((m) => ({ default: m.AdminPage })));
 const YesterdayPage = lazy(() => pages.yesterday().then((m) => ({ default: m.YesterdayPage })));
 const AlertsPage = lazy(() => pages.yesterday().then((m) => ({ default: m.AlertsPage })));
@@ -39,6 +41,7 @@ function usePrefetchPages(ceoView: boolean, admin: boolean) {
         void pages.dashboard();
         void pages.history();
         void pages.fleet();
+        void pages.loads();
       }
       if (admin) void pages.admin();
     };
@@ -85,6 +88,7 @@ function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
               <Route path="/gross" element={only(grossView, <GrossPage />)} />
               <Route path="/gross/history" element={only(ceoView, <GrossHistoryPage />)} />
               <Route path="/fleet" element={only(ceoView, <FleetPage />)} />
+              <Route path="/loads" element={only(can(role, 'loads.view'), <LoadsPage />)} />
               <Route path="/alerts" element={only(diagnostics, <AlertsPage />)} />
               <Route path="/admin" element={only(managesUsers, <AdminPage />)} />
               <Route path="/login" element={<Navigate to={home} replace />} />

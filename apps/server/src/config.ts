@@ -1,5 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { z } from 'zod';
+import { DATATRUCK_COMPANY_RE, isDatatruckLoadPath } from './core/datatruck.js';
 
 /**
  * Configuration from environment variables (brief section 3).
@@ -26,6 +27,17 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === '1' || v?.trim().toLowerCase() === 'true'),
+  DATATRUCK_COMPANY: z
+    .string()
+    .trim()
+    .refine((v) => !v || DATATRUCK_COMPANY_RE.test(v))
+    .optional(),
+  DATATRUCK_API_TOKEN: z.string().trim().optional(),
+  DATATRUCK_LOAD_PATH: z
+    .string()
+    .trim()
+    .refine((v) => !v || isDatatruckLoadPath(v))
+    .optional(),
   ADMIN_EMAIL: z.email(),
   SESSION_COOKIE_NAME: z
     .string()
@@ -84,6 +96,10 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
       ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
       : 'not set (Gross archive not read)',
     GROSS_ARCHIVE_WRITE: cfg.GROSS_ARCHIVE_WRITE ? 'on (a tab per finished week)' : 'off',
+    DATATRUCK:
+      cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN && cfg.DATATRUCK_LOAD_PATH
+        ? 'enabled'
+        : 'off',
     ADMIN_EMAIL: cfg.ADMIN_EMAIL ? 'set' : 'missing',
     SESSION_COOKIE_NAME: cfg.SESSION_COOKIE_NAME,
   };

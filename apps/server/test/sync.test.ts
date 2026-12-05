@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getMeta, openDb, setMeta } from '../src/db.js';
+import { SHEET_LAYOUT_VERSION } from '../src/sheets/layout.js';
 import { pendingCount } from '../src/sync/outbox.js';
 import {
   ADMIN,
@@ -87,6 +88,20 @@ describe('setup + first read + rebuild', () => {
     const sheet = h.fake.peekSheet(IDS.board, 'Today');
     expect(sheet?.hiddenCols.has(14)).toBe(true);
     expect(sheet?.hiddenCols.has(0)).toBe(false);
+    expect(h.fake.peek(IDS.board, "'Today'!V12:W12")).toEqual([['LOT PU date', 'LOT Del date']]);
+    expect(sheet?.conditionalFormats).toContainEqual(
+      expect.objectContaining({
+        ranges: expect.arrayContaining([
+          expect.objectContaining({ startColumnIndex: 18, endColumnIndex: 19 }),
+        ]),
+        booleanRule: expect.objectContaining({
+          condition: {
+            type: 'CUSTOM_FORMULA',
+            values: [{ userEnteredValue: '=IFERROR(DATEVALUE($W13)-DATEVALUE($V13)>7,FALSE)' }],
+          },
+        }),
+      }),
+    );
     expect(h.fake.peek(IDS.board, "'Today'!E3:E9").map((r) => r[0])).toEqual([
       'Ready units:',
       'Reserved units:',
@@ -105,7 +120,7 @@ describe('setup + first read + rebuild', () => {
           .join('+'),
     );
     expect(sheet?.rows[3]?.[7]?.f).toBe('=COUNTA($F$13:$F$400)');
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
+    expect(getMeta(h.db, 'sheet_layout')).toBe(SHEET_LAYOUT_VERSION);
     // Each dispatcher and UPCOMING title is merged across B..N, nothing else.
     expect(titleRows(h).length).toBeGreaterThanOrEqual(3);
     expect(mergedRows(h)).toEqual(titleRows(h));
@@ -136,7 +151,7 @@ describe('setup + first read + rebuild', () => {
     expect(h.engine.needsRebuild).toBe(false); // every truck was found
     expect(h.alerts.hasOpen('SYNC-007')).toBe(false);
     expect(await h.engine.rebuildToday('layout')).toBe(true);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
+    expect(getMeta(h.db, 'sheet_layout')).toBe(SHEET_LAYOUT_VERSION);
     expect(getMeta(h.db, 'yesterday_rerender')).toBe('1');
     expect(h.fake.peek(IDS.board, "'Today'!A13:A40").flat().filter(Boolean)).toHaveLength(0);
     expect(rowOf(h, 'T001')).toBeGreaterThanOrEqual(14);
@@ -178,13 +193,13 @@ describe('setup + first read + rebuild', () => {
   it('applies the layout again when an older release wrote the earlier one (after a rollback)', async () => {
     const h = await makeHarness();
     toEarlierLayout(h);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3'); // the database still says "applied"
+    expect(getMeta(h.db, 'sheet_layout')).toBe(SHEET_LAYOUT_VERSION); // the database still says "applied"
     h.engine.needsRebuild = false;
     expect(await h.engine.readOnce()).toBe(true);
     expect(h.engine.needsRebuild).toBe(true);
     expect(getMeta(h.db, 'sheet_layout')).toBe('');
     expect(await h.engine.rebuildToday('layout')).toBe(true);
-    expect(getMeta(h.db, 'sheet_layout')).toBe('today-v3');
+    expect(getMeta(h.db, 'sheet_layout')).toBe(SHEET_LAYOUT_VERSION);
     expect(getMeta(h.db, 'yesterday_rerender')).toBe('1');
     expect(h.fake.peek(IDS.board, "'Today'!A1:A400").flat().filter(Boolean)).toHaveLength(0);
     expect(mergedRows(h)).toEqual(titleRows(h));
