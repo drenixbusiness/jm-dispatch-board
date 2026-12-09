@@ -132,16 +132,22 @@ function UserForm({
         <span className="mt-1 block text-[11px] text-muted">{ROLE_HELP[f.role]}</span>
       </label>
       {f.role === 'dispatch' && (
-        <label>
-          <span className="label">Dispatcher group</span>
-          <Select
-            label="Dispatcher group"
-            value={f.dispatcher_id}
-            onChange={(v) => setF({ ...f, dispatcher_id: v })}
-            className="w-full"
-            options={dispatchers.map((d) => ({ value: d.dispatcher_id, label: d.label }))}
+        <div>
+          <label>
+            <span className="label">Dispatcher group</span>
+            <Select
+              label="Dispatcher group"
+              value={f.dispatcher_id}
+              onChange={(v) => setF({ ...f, dispatcher_id: v })}
+              className="w-full"
+              options={dispatchers.map((d) => ({ value: d.dispatcher_id, label: d.label }))}
+            />
+          </label>
+          <NewGroup
+            suggested={f.display_name}
+            onCreated={(d) => setF((cur) => ({ ...cur, dispatcher_id: d.dispatcher_id }))}
           />
-        </label>
+        </div>
       )}
       {f.role === 'update' && (
         <fieldset>
@@ -184,6 +190,107 @@ function UserForm({
         {submitLabel}
       </button>
     </form>
+  );
+}
+
+/**
+ * A new dispatcher who has no group yet: make the group here instead of going to Reference
+ * data first. The group is saved at once (it is a row in the Dispatchers tab of the sheet); its
+ * trucks are moved in Reference data → Trucks.
+ */
+function NewGroup({
+  suggested,
+  onCreated,
+}: {
+  suggested: string;
+  onCreated: (d: Dispatcher) => void;
+}) {
+  const qc = useQueryClient();
+  const formatError = useErrorText();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<string | null>(null);
+
+  const create = async () => {
+    const clean = name.trim();
+    if (!clean) return setErr('Type the group name.');
+    setErr(null);
+    setBusy(true);
+    try {
+      const r = await api<{ item: Dispatcher }>('POST', '/ref/dispatchers', { name: clean });
+      await qc.invalidateQueries({ queryKey: ['ref', 'dispatchers'] });
+      onCreated(r.item);
+      setMade(r.item.label);
+      setOpen(false);
+      setName('');
+    } catch (x) {
+      setErr(formatError(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open)
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-muted">
+        {made ? (
+          <span data-testid="group-created">
+            Group {made} created. Move its trucks in Admin → Reference data → Trucks.
+          </span>
+        ) : (
+          <span>Not in the list?</span>
+        )}
+        <button
+          type="button"
+          className="font-medium text-accent underline-offset-2 hover:underline"
+          onClick={() => {
+            setOpen(true);
+            setErr(null);
+            setName(suggested.trim().split(/\s+/)[0]?.toUpperCase() ?? '');
+          }}
+        >
+          + New group
+        </button>
+      </div>
+    );
+  return (
+    <div className="mt-2 flex flex-col gap-1.5 rounded-[10px] bg-[var(--chip)] p-2.5">
+      <span className="label">New group name</span>
+      <div className="flex gap-2">
+        <input
+          className="input flex-1"
+          aria-label="New group name"
+          placeholder="e.g. ALEX"
+          maxLength={40}
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter adds the group; it must not submit the user form around it.
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void create();
+            }
+          }}
+        />
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={create}>
+          Add group
+        </button>
+        <button type="button" className="btn" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      {err && (
+        <span className="text-[12px] text-danger" role="alert">
+          {err}
+        </span>
+      )}
+      <span className="text-[11px] text-muted">
+        Usually the dispatcher&apos;s name. It shows as a group on the board and in Gross.
+      </span>
+    </div>
   );
 }
 

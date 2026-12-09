@@ -24,6 +24,7 @@ export const IDS = {
   archive: 'archive-sheet-001',
   /** The weekly archive writer is tested here; in production it is off until turned on. */
   archiveWrite: true,
+  save: 'save-sheet-00001',
 };
 
 /** 10 trucks: D1 x4, D2 x3, D3 x1, 2 upcoming. */

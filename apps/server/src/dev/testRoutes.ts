@@ -64,4 +64,16 @@ export function registerTestRoutes(app: FastifyInstance, ctx: AppContext, fake: 
     const q = z.object({ range: z.string() }).parse(req.query);
     return { values: fake.peek(ids.board, q.range) };
   });
+
+  // The Save board spreadsheet: write now, then its tabs and their cells.
+  app.post('/__test/save-sync', async () => ({ written: await ctx.save.syncSheet() }));
+  app.get('/__test/save-sheet', async (req) => {
+    const q = z.object({ range: z.string().optional() }).parse(req.query);
+    if (!ids.save) return { tabs: [], values: [] };
+    const meta = await fake.spreadsheets.get({ spreadsheetId: ids.save });
+    return {
+      tabs: (meta.data.sheets ?? []).map((s) => s.properties?.title),
+      values: q.range ? fake.peek(ids.save, q.range) : [],
+    };
+  });
 }

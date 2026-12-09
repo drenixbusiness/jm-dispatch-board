@@ -173,6 +173,61 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - **Gross:** a dispatcher sees and enters Gross for own group's trucks only (other groups are not sent at all; edits stay limited to the current week). Updaters and afterhours see no Gross: no Gross page or link, the API refuses (PERM-003), afterhours can no longer change the board's Total, and the board's Total and Plan reach columns and the "Gross booked" card are hidden; the server blanks the week's Total in every truck row it sends them (board, live updates, Yesterday). A dispatcher gets other groups' Total blanked the same way. Gross history: admin and CEO only (unchanged).
 - **Users:** admin is the top role. An admin changes every account, CEO accounts included, and can make CEOs. A CEO manages every account except admin accounts: no edit, password reset, block or delete on an admin, and no giving the admin role. The last active admin cannot be blocked, restricted, demoted or deleted.
 
+## Drivers page: who changes drivers (owner's request, 2026-12-09)
+
+- **Admin and CEO** manage every driver on the Drivers page. They can edit the name, phone and truck, and use **Remove from <group>**. Remove takes the driver off the truck, which stays in its group, and lists them under "Drivers without a truck". They can archive a driver, which can be restored, or delete one for good. Delete blanks the row in the Drivers tab. Gross history keeps the name because entries are stored by truck with the driver's name at that time.
+- **Dispatchers and updaters** see the Drivers page for their own groups only: a dispatcher sees the own group and an updater sees the assigned groups. They change only a driver's name and phone. The server refuses truck, active and delete changes (PERM-003), and refuses other groups (PERM-002). Afterhours and view-only accounts change no drivers.
+- **Team and solo.** A team is two or more active drivers on one truck. Admin and CEO manage it in **Edit**:
+  - **Add driver (team)** puts a new driver, or one from "Drivers without a truck", on the unit.
+  - **Remove from team** or **Leave the team** takes one driver off the unit. The other driver keeps the unit and drives solo. The removed driver waits in "Drivers without a truck" until Edit → Truck gives them a unit of their own.
+- **Additional information.** Each driver has free-text notes, up to 300 characters, kept in a new `notes` column at the end of the Drivers tab. An older tab gets that header on the first driver save, so no setup run is needed. Dispatchers and updaters may also edit the notes of their own drivers.
+- **New dispatcher groups.** A new dispatcher group can be made in the New user form (**+ New group**). It goes at the end of the list. Two groups cannot share a name, in any letter case.
+
+## Gross when a truck moves to another dispatcher mid-week (owner's request, 2026-12-09)
+
+- **Moving a truck.** When Admin or the CEO changes a truck's dispatcher on the Drivers page, a dialog asks for the first day with the new dispatcher. The choice is Monday of this week up to today, and today is the default. The API takes `effective_day` with `dispatcher_id`. Without it the move starts today, and the server refuses another week or a future day (VAL-002).
+- **Each day belongs to one group.** The move is saved in SQLite (`truck_moves`: truck, day, from, to). The days before the move stay with the old group and the rest go to the new one. Only that group's dispatcher can enter a day. Any other dispatcher gets PERM-002. Amounts already entered from the move day on move to the new group (`dispatcher_id` is restamped, and the Gross_Daily rows are written again). Top dispatchers therefore count each day for its own group.
+- **Gross page.** The truck has a row in each group:
+  - In the old group, the days after the move show "N/A, moved to X".
+  - In the new group, the earlier days show "Counted under X".
+  - A note under the driver says where the truck went or where it came from.
+- **What dispatchers see.** A dispatcher sees only their own days of a moved truck. Their row's Plan reach counts their own days only, because the other group's Gross stays hidden. Admin and the CEO see each row's Total, the other group's amount ("+$ other") and a Plan reach for the whole truck. The Gross tab in the sheet shows "Other group" on the days that are not the row's own.
+- **Moving the truck again.** A second move in the same week from an earlier or the same day replaces the later moves. Moving the truck back to its first group, starting on the original move day, removes the move.
+
+## Save board (owner's request, 2026-12-09)
+
+- **What it is.** Each row records one load:
+  - **Booked Rate**: what the load pays.
+  - **Driver's rate**: what the driver gets.
+  - **Amount** = Booked − Driver's rate.
+  - **Save/Add**: "Saved" when the amount is 0 or more, "Added" when it is less.
+  - A **Note**.
+  - The columns match the dispatch team's old board.
+- **Who sees what.**
+  - A dispatcher has a **Save board** page that shows only their own group's rows. They add, edit and delete their rows. Other groups' rows are not shown or sent to them.
+  - Admin and the CEO have the same page with every dispatcher in one table, plus a Dispatcher filter. They can add a row for any group (choosing the dispatcher) and edit or delete any row.
+  - Updaters, afterhours and view-only accounts have no Save board.
+- **Filters.** Load ID, driver name, date from/to, and Saved/Added. The totals (Saved, Added, Net) follow the filters.
+- **Rows.** A load ID can be used only once per group, in any letter case. Load ID, driver and booked rate are required. The driver name field suggests the group's active drivers, but any name can be typed, for example a team.
+- **The spreadsheet** (`SHEET_SAVE_BOARD_ID`, shared with the service account as Editor):
+  - SQLite (`save_entries`) is the source of truth.
+  - Each group has its own tab, named after the group (for example "Magnus"). A tab is made on the group's first row, with the header, money and date formats, and green/red Save/Add cells. The empty "Sheet1" is removed.
+  - After a change, the group's tab is rewritten from SQLite within 30 s, in the order the rows were entered. This uses the shared write budget, and a failed write is retried. A renamed group's tab is renamed too.
+  - The tabs are written by the board, so edit rows in the app, not in the sheet.
+  - Without the variable the Save board works in the app only.
+- **History.** Every add, edit and delete is an Events row (`entity_type` `save`). A deleted row is kept in SQLite, marked deleted.
+- **The old board comes in once (2026-12-10).** Admin and CEO use "Import old board" on the Save board page. The source is the link of the team's old spreadsheet, read through the service account (Viewer access), or its "Save Board" tab downloaded as CSV.
+  - "Check" only reports: rows per dispatcher, rows left out and rows brought in with a fix. "Import" writes them to SQLite, and the tabs follow within 30 s.
+  - Each row goes to the group whose label is the Dispatcher name, ignoring case. A name can also match one part of a shared label: "Bob" matches "BOB/GEORGE". Rows of an unknown dispatcher are left out and listed.
+  - The old tab was typed by hand, so the import keeps every row that has a rate:
+    - An empty Dispatcher is taken from the nearest row of the same driver.
+    - A date that cannot be read is left empty, and its text is kept in the Note.
+    - An empty rate counts as 0.
+    - Amount and Save/Add are computed again as Booked − Driver's rate.
+  - Empty rows and rows with no rate are left out.
+  - Each row keeps a key (`save_entries.import_key`, migration 7), so importing again adds only new rows.
+  - The old board repeats some Load IDs in a group, so imported rows may share a Load ID. A row's Load ID is checked for repeats only when it is new or changed. Editing a row with no date asks for one.
+
 ## Load details (2026-12-04)
 
 - **Board and Gross keep separate records.** Board load details live on the current truck row (`trucks_state.row_json`, synchronized to Today via the outbox). Gross records load details for each truck and day (`gross_daily`, synchronized to `Gross_Daily`). Both use the same Glass form and server validation. Editing one record leaves the other as entered.

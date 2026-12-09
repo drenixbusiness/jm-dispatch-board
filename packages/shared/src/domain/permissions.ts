@@ -42,6 +42,9 @@ export type Action =
   | 'loads.view'
   | 'ceo.dashboard'
   | 'ref.manage'
+  | 'drivers.edit'
+  | 'save.view'
+  | 'save.edit'
   | 'users.manage'
   | 'mode.switch'
   | 'admin.details'
@@ -67,6 +70,13 @@ const MATRIX: Record<Action, readonly Role[]> = {
   'loads.view': ADMINS,
   'ceo.dashboard': ADMINS,
   'ref.manage': ADMINS,
+  // Name and phone of a driver. dispatch: own group; update: assigned groups. canEditDriver.
+  // Moving, archiving and deleting drivers stays with ref.manage (admin, CEO).
+  'drivers.edit': ['dispatch', 'update', 'admin', 'ceo'],
+  // Save board (owner, 2026-12-09): a dispatcher sees and changes own group's rows only;
+  // admin and CEO see every group in one table and change any row. canEditSave.
+  'save.view': ['dispatch', 'admin', 'ceo'],
+  'save.edit': ['dispatch', 'admin', 'ceo'],
   'users.manage': ADMINS,
   'mode.switch': ADMINS,
   'admin.details': ['admin'],
@@ -102,6 +112,39 @@ export function canSeeGross(
   if (actor.role === 'dispatch')
     return !!actor.dispatcher_id && truckDispatcherId === actor.dispatcher_id;
   return true;
+}
+
+/**
+ * May this actor edit (name, phone) a driver whose truck is in this group?
+ * Admin and CEO: every driver. Dispatch: own group. Update: assigned groups. Not view-only.
+ */
+export function canEditDriver(
+  actor: Pick<Actor, 'role' | 'dispatcher_id' | 'dispatcher_ids' | 'read_only'>,
+  truckDispatcherId: string | null,
+): boolean {
+  if (actor.read_only || !can(actor.role, 'drivers.edit')) return false;
+  if (isAdmin(actor.role)) return true;
+  if (!truckDispatcherId) return false;
+  if (actor.role === 'dispatch') return actor.dispatcher_id === truckDispatcherId;
+  return (actor.dispatcher_ids ?? []).includes(truckDispatcherId);
+}
+
+/** May this actor add or change a Save board row of this group? */
+export function canEditSave(
+  actor: Pick<Actor, 'role' | 'dispatcher_id' | 'read_only'>,
+  groupId: string | null,
+): boolean {
+  if (actor.read_only || !can(actor.role, 'save.edit')) return false;
+  if (isAdmin(actor.role)) return true;
+  return !!actor.dispatcher_id && actor.dispatcher_id === groupId;
+}
+
+/** Save board amount and its kind: 0 or more is "Saved", less is "Added". */
+export function saveAmount(bookedRate: number, driverRate: number): number {
+  return Math.round((bookedRate - driverRate) * 100) / 100;
+}
+export function saveKind(amount: number): 'Saved' | 'Added' {
+  return amount >= 0 ? 'Saved' : 'Added';
 }
 
 /** May an account with this role change (edit, reset, block, delete) an account of that role? */

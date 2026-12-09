@@ -146,6 +146,53 @@ const MIGRATIONS: string[] = [
   ALTER TABLE gross_daily ADD COLUMN pickup_date TEXT;
   ALTER TABLE gross_daily ADD COLUMN delivery_date TEXT;
   `,
+  // 5: a truck moved to another dispatcher in the middle of a week: from which day. Each Gross
+  // day belongs to the group the truck was in on that day.
+  `
+  CREATE TABLE truck_moves (
+    truck_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    from_id TEXT,
+    to_id TEXT,
+    at TEXT NOT NULL,
+    by TEXT NOT NULL,
+    PRIMARY KEY (truck_id, day)
+  );
+  `,
+  // 6: Save board rows (booked rate vs driver's rate per load), and one tab per dispatcher group
+  // in the Save board spreadsheet. `dirty` counts changes not yet written to the tab.
+  `
+  CREATE TABLE save_entries (
+    id TEXT PRIMARY KEY,
+    dispatcher_id TEXT NOT NULL,
+    load_id TEXT NOT NULL,
+    driver TEXT NOT NULL,
+    day TEXT NOT NULL,
+    booked_rate REAL NOT NULL,
+    driver_rate REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX save_entries_group ON save_entries(dispatcher_id, deleted);
+  CREATE TABLE save_tabs (
+    dispatcher_id TEXT PRIMARY KEY,
+    sheet_id INTEGER,
+    title TEXT,
+    rows_written INTEGER NOT NULL DEFAULT 0,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    synced_at TEXT
+  );
+  `,
+  // 7: rows brought from the dispatch team's old Save Board keep a key, so a second import
+  // adds only new rows.
+  `
+  ALTER TABLE save_entries ADD COLUMN import_key TEXT;
+  CREATE UNIQUE INDEX save_entries_import ON save_entries(import_key) WHERE import_key IS NOT NULL;
+  `,
 ];
 
 export function openDb(file: string): DB {

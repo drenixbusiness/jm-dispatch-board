@@ -114,6 +114,8 @@ export interface SheetIds {
   archive?: string;
   /** Also write a tab per finished week there (GROSS_ARCHIVE_WRITE). Off by default. */
   archiveWrite?: boolean;
+  /** The Save board spreadsheet (a tab per dispatcher group). Undefined: rows stay in SQLite. */
+  save?: string;
 }
 
 export interface SyncDeps {

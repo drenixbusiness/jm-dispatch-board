@@ -248,6 +248,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           case 'alert':
             void qc.invalidateQueries({ queryKey: ['alerts'] });
             break;
+          case 'save.updated':
+            void qc.invalidateQueries({ queryKey: ['save'] });
+            break;
         }
       },
       (ok) => {

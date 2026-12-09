@@ -5,6 +5,8 @@ import {
   businessDay,
   assignableRoles,
   can,
+  canEditDriver,
+  canEditSave,
   canEditTruckRow,
   canManageUser,
   canSeeGross,
@@ -27,6 +29,8 @@ import {
   parseEta,
   parseMoney,
   planReach,
+  saveAmount,
+  saveKind,
   splitDrivers,
   loadNumbers,
   validateTruckChanges,
@@ -229,6 +233,9 @@ describe('permission matrix (every cell of 6.6)', () => {
     'ceo.dashboard': [N, N, N, Y, Y],
     'admin.metrics': [N, N, N, Y, N],
     'ref.manage': [N, N, N, Y, Y],
+    'drivers.edit': [Y, Y, N, Y, Y],
+    'save.view': [Y, N, N, Y, Y],
+    'save.edit': [Y, N, N, Y, Y],
     'users.manage': [N, N, N, Y, Y],
     'mode.switch': [N, N, N, Y, Y],
     'admin.details': [N, N, N, Y, N],
@@ -265,6 +272,31 @@ describe('permission matrix (every cell of 6.6)', () => {
     expect(checkTruckEdit(u, own, ['status'], 'UPCOMING')).toBe('PERM-001');
     expect(checkTruckEdit(actor('update'), own, ['notes'])).toBe('PERM-002');
     expect(editableFields(u)).toEqual(['status', 'eta_raw', 'notes']);
+  });
+  it('drivers: dispatch own group, update assigned groups, admin/ceo all, afterhours none', () => {
+    expect(canEditDriver(actor('dispatch', 'D1'), 'D1')).toBe(true);
+    expect(canEditDriver(actor('dispatch', 'D1'), 'D2')).toBe(false);
+    expect(canEditDriver(actor('dispatch', 'D1'), null)).toBe(false);
+    expect(canEditDriver(actor('update', null, ['D1', 'D3']), 'D3')).toBe(true);
+    expect(canEditDriver(actor('update', null, ['D1', 'D3']), 'D2')).toBe(false);
+    expect(canEditDriver(actor('afterhours'), 'D1')).toBe(false);
+    expect(canEditDriver(actor('ceo'), null)).toBe(true);
+    expect(canEditDriver(actor('admin'), 'D2')).toBe(true);
+    expect(canEditDriver({ ...actor('dispatch', 'D1'), read_only: true }, 'D1')).toBe(false);
+  });
+  it('Save board: a dispatcher changes own group only; admin and CEO any; Saved or Added', () => {
+    expect(canEditSave(actor('dispatch', 'D1'), 'D1')).toBe(true);
+    expect(canEditSave(actor('dispatch', 'D1'), 'D2')).toBe(false);
+    expect(canEditSave(actor('dispatch', null), null)).toBe(false);
+    expect(canEditSave(actor('update', null, ['D1']), 'D1')).toBe(false);
+    expect(canEditSave(actor('ceo'), 'D2')).toBe(true);
+    expect(canEditSave({ ...actor('dispatch', 'D1'), read_only: true }, 'D1')).toBe(false);
+    expect(saveAmount(1200, 1150)).toBe(50);
+    expect(saveAmount(1022, 1090)).toBe(-68);
+    expect(saveAmount(0.3, 0.1)).toBe(0.2);
+    expect(saveKind(50)).toBe('Saved');
+    expect(saveKind(0)).toBe('Saved');
+    expect(saveKind(-68)).toBe('Added');
   });
   it('a read-only account changes nothing', () => {
     for (const r of ROLES) {

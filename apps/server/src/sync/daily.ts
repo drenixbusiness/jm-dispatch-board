@@ -427,36 +427,62 @@ export class DailyJobs {
         );
       if (e.driver && !snapDriver.has(e.truck_id)) snapDriver.set(e.truck_id, e.driver);
     }
-    const row = (truck_id: string, driver: string, unit: string, current: string | null) => {
+    const amountOn = new Map<string, number>();
+    for (const e of entries)
+      if (typeof e.amount === 'number') amountOn.set(`${e.work_day}|${e.truck_id}`, e.amount);
+    /** One row per group that owns a day of this truck's week (a mid-week move: two rows). */
+    const rows = (truck_id: string, driver: string, unit: string, current: string | null) => {
+      const base =
+        historic && snapGroup.has(truck_id) ? (snapGroup.get(truck_id) ?? null) : current;
+      // With no move recorded the whole week is the truck's group (past weeks: of that time).
+      const owners = days.map((d) => (st.moves.has(truck_id) ? st.grossOwner(truck_id, d) : base));
       const total = truckWeekTotal(entries, truck_id);
-      return {
-        truck_id,
-        driver,
-        unit,
-        dispatcher_id:
-          historic && snapGroup.has(truck_id) ? (snapGroup.get(truck_id) ?? null) : current,
-        total,
-        // As in the original sheet: minus the weekly plan until the truck makes gross.
-        plan_reach: planReach(total, plan),
-      };
+      let groupsOfRow = [...new Set(owners)];
+      // A truck that only came from UPCOMING mid-week is listed in its group, not twice.
+      if (groupsOfRow.length > 1) groupsOfRow = groupsOfRow.filter((g) => g !== null);
+      return groupsOfRow.map((g) => {
+        let mine = 0;
+        days.forEach((d, i) => {
+          if (owners[i] === g) mine += amountOn.get(`${d}|${truck_id}`) ?? 0;
+        });
+        mine = Math.round(mine * 100) / 100;
+        return {
+          truck_id,
+          driver,
+          unit,
+          dispatcher_id: g,
+          total: mine,
+          days_owner: owners,
+          others_total: Math.round((total - mine) * 100) / 100,
+          // As in the original sheet: minus the weekly plan until the truck makes gross.
+          plan_reach: planReach(total, plan),
+        };
+      });
     };
     const trucks = st
       .orderedRows()
-      .map((r) =>
-        row(r.truck_id, r.driver, r.unit, BoardState.inUpcoming(r, known) ? null : r.dispatcher_id),
+      .flatMap((r) =>
+        rows(
+          r.truck_id,
+          r.driver,
+          r.unit,
+          BoardState.inUpcoming(r, known) ? null : r.dispatcher_id,
+        ),
       );
     if (historic) {
       const listed = new Set(trucks.map((t) => t.truck_id));
       for (const id of new Set(entries.map((e) => e.truck_id))) {
         if (listed.has(id)) continue;
         const t = st.ref.trucks.find((x) => x.truck_id === id);
-        trucks.push(row(id, snapDriver.get(id) ?? '', t?.unit ?? '', null));
+        trucks.push(...rows(id, snapDriver.get(id) ?? '', t?.unit ?? '', null));
       }
     }
     return {
       week: monday,
       days,
       groups,
+      // Names of every group, also those a dispatcher does not see ("moved to Frank").
+      group_names: Object.fromEntries(st.ref.dispatchers.map((d) => [d.dispatcher_id, d.label])),
       trucks,
       entries,
       stats: grossStats(entries),
@@ -499,6 +525,11 @@ export class DailyJobs {
         a[0] = tr.driver;
         a[1] = tr.unit;
         wk.days.forEach((d, i) => {
+          // A day of a mid-week move that belongs to the other group: shown in its row there.
+          if (tr.days_owner[i] !== tr.dispatcher_id) {
+            m[2 + i] = 'Other group';
+            return;
+          }
           const e = byKey.get(`${d}|${tr.truck_id}`);
           a[2 + i] = e?.amount ?? null;
           m[2 + i] = e?.miles ?? e?.day_status ?? null;

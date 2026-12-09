@@ -41,8 +41,17 @@ export function defaultStatuses(): StatusRow[] {
   }));
 }
 
+/** A truck went to another group from `day` on (SQLite truck_moves; sorted by day). */
+export interface TruckMove {
+  day: string;
+  from_id: string | null;
+  to_id: string | null;
+}
+
 export class BoardState {
   rows = new Map<string, TruckRow>();
+  /** Moves between groups per truck, oldest first. Loaded at boot, kept by AdminService. */
+  moves = new Map<string, TruckMove[]>();
   ref: RefData = {
     trucks: [],
     drivers: [],
@@ -123,6 +132,25 @@ export class BoardState {
     if (row) return BoardState.inUpcoming(row, known) ? null : row.dispatcher_id;
     const t = this.ref.trucks.find((x) => x.truck_id === truckId);
     return t?.dispatcher_id && known.has(t.dispatcher_id) ? t.dispatcher_id : null;
+  }
+
+  /**
+   * The group a truck's Gross of this day belongs to. A truck moved in the middle of a week
+   * stays with the old group for the days before the move. From the last recorded move on, the
+   * truck's group now. With no move recorded: `fallback` when given (a past week's own record),
+   * else the group now.
+   */
+  grossOwner(truckId: string, day: string, fallback?: string | null): string | null {
+    const now = this.grossGroupOf(truckId);
+    const ms = this.moves.get(truckId);
+    if (!ms || ms.length === 0) return fallback !== undefined ? fallback : now;
+    if (day >= (ms[ms.length - 1] as TruckMove).day) return now;
+    let owner = (ms[0] as TruckMove).from_id;
+    for (const m of ms) {
+      if (m.day > day) break;
+      owner = m.to_id;
+    }
+    return owner && this.dispatcher(owner) ? owner : null;
   }
 
   /**

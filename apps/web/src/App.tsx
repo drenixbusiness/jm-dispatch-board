@@ -18,6 +18,7 @@ const pages = {
   gross: () => import('./pages/GrossPage'),
   history: () => import('./pages/GrossHistoryPage'),
   fleet: () => import('./pages/FleetPage'),
+  save: () => import('./pages/SaveBoardPage'),
   loads: () => import('./pages/LoadsPage'),
   admin: () => import('./pages/AdminPage'),
   yesterday: () => import('./pages/YesterdayAlerts'),
@@ -26,6 +27,7 @@ const DashboardPage = lazy(() => pages.dashboard().then((m) => ({ default: m.Das
 const GrossPage = lazy(() => pages.gross().then((m) => ({ default: m.GrossPage })));
 const GrossHistoryPage = lazy(() => pages.history().then((m) => ({ default: m.GrossHistoryPage })));
 const FleetPage = lazy(() => pages.fleet().then((m) => ({ default: m.FleetPage })));
+const SaveBoardPage = lazy(() => pages.save().then((m) => ({ default: m.SaveBoardPage })));
 const LoadsPage = lazy(() => pages.loads().then((m) => ({ default: m.LoadsPage })));
 const AdminPage = lazy(() => pages.admin().then((m) => ({ default: m.AdminPage })));
 const YesterdayPage = lazy(() => pages.yesterday().then((m) => ({ default: m.YesterdayPage })));
@@ -87,7 +89,8 @@ function SignedIn({ role }: { role: Parameters<typeof can>[0] }) {
               <Route path="/yesterday" element={<YesterdayPage />} />
               <Route path="/gross" element={only(grossView, <GrossPage />)} />
               <Route path="/gross/history" element={only(ceoView, <GrossHistoryPage />)} />
-              <Route path="/fleet" element={only(ceoView, <FleetPage />)} />
+              <Route path="/fleet" element={only(can(role, 'drivers.edit'), <FleetPage />)} />
+              <Route path="/save" element={only(can(role, 'save.view'), <SaveBoardPage />)} />
               <Route path="/loads" element={only(can(role, 'loads.view'), <LoadsPage />)} />
               <Route path="/alerts" element={only(diagnostics, <AlertsPage />)} />
               <Route path="/admin" element={only(managesUsers, <AdminPage />)} />

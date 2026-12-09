@@ -48,6 +48,23 @@ export interface PatchResult {
 type Actor = Pick<UserRecord, 'user_id' | 'username' | 'role' | 'dispatcher_id'> &
   Partial<Pick<UserRecord, 'dispatcher_ids' | 'read_only'>>;
 
+/** A Gross_Daily row in header order. */
+export function grossSheetRow(g: GrossDaily) {
+  return [
+    g.work_day,
+    g.truck_id,
+    g.amount,
+    g.miles,
+    g.day_status ?? '',
+    g.load_ref,
+    g.updated_by,
+    g.updated_at,
+    g.dispatcher_id ?? '',
+    g.driver,
+    ...LOAD_DETAIL_FIELDS.map((f) => g[f] ?? null),
+  ];
+}
+
 export class BoardService {
   constructor(
     private readonly db: DB,
@@ -166,7 +183,8 @@ export class BoardService {
     const truck = this.state.ref.trucks.find((t) => t.truck_id === truckId);
     const live = this.state.rows.get(truckId);
     if (!truck && !live) throw new AppError('VAL-004');
-    const group = this.state.grossGroupOf(truckId);
+    // The group of that day: a truck moved this week stays with the old group before the move.
+    const group = this.state.grossOwner(truckId, day);
     const thisMonday = mondayOf(businessDay(this.now()));
     const perm = checkGrossEdit(actor, group, day, thisMonday);
     if (perm) throw new AppError(perm);
@@ -213,19 +231,7 @@ export class BoardService {
     const fields = (
       ['amount', 'miles', 'day_status', 'load_ref', ...LOAD_DETAIL_FIELDS] as const
     ).filter((f) => String(prev?.[f] ?? '') !== String(next[f] ?? ''));
-    const rowVals = [
-      next.work_day,
-      next.truck_id,
-      next.amount,
-      next.miles,
-      next.day_status ?? '',
-      next.load_ref,
-      next.updated_by,
-      next.updated_at,
-      next.dispatcher_id ?? '',
-      next.driver,
-      ...LOAD_DETAIL_FIELDS.map((f) => next[f] ?? null),
-    ];
+    const rowVals = grossSheetRow(next);
     this.db.transaction(() => {
       if (fields.length > 0) {
         this.db

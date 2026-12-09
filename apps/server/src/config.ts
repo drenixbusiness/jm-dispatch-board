@@ -27,6 +27,11 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === '1' || v?.trim().toLowerCase() === 'true'),
+  /** The Save board spreadsheet: a tab per dispatcher group. Not set: rows stay in the app only. */
+  SHEET_SAVE_BOARD_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length >= 10 ? v.trim() : undefined)),
   DATATRUCK_COMPANY: z
     .string()
     .trim()
@@ -96,6 +101,9 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
       ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
       : 'not set (Gross archive not read)',
     GROSS_ARCHIVE_WRITE: cfg.GROSS_ARCHIVE_WRITE ? 'on (a tab per finished week)' : 'off',
+    SHEET_SAVE_BOARD_ID: cfg.SHEET_SAVE_BOARD_ID
+      ? mask(cfg.SHEET_SAVE_BOARD_ID)
+      : 'not set (Save board kept in the app only)',
     DATATRUCK: cfg.DATATRUCK_COMPANY && cfg.DATATRUCK_API_TOKEN ? 'enabled' : 'off',
     ADMIN_EMAIL: cfg.ADMIN_EMAIL ? 'set' : 'missing',
     SESSION_COOKIE_NAME: cfg.SESSION_COOKIE_NAME,

@@ -21,7 +21,6 @@ import {
   isAdmin,
   mondayOf,
   planReach,
-  truckWeekTotal,
   type GrossDaily,
   type GrossStats,
   type GrossWeekResponse,
@@ -174,6 +173,42 @@ function DayView({ e }: { e: GrossDaily | undefined }) {
           <LoadSummary data={{ ...e, load: e.load_ref }} compact />
         </span>
       )}
+    </div>
+  );
+}
+
+/**
+ * A day of a truck moved in the middle of the week that belongs to the other group: after the
+ * move "moved to X" (not available here), before it "counted under X". The amount is shown only
+ * to those who may see that group's Gross (the entry is not sent to others).
+ */
+function OtherGroupDay({
+  label,
+  after,
+  e,
+  big,
+}: {
+  label: string;
+  after: boolean;
+  e: GrossDaily | undefined;
+  big?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-col gap-0.5 rounded-[8px] bg-[var(--seg)] px-1.5 py-1 text-[11px] leading-tight text-muted ${big ? 'col-span-2 text-[12.5px]' : ''}`}
+      data-other-group={label}
+      title={
+        after
+          ? `The truck moved to ${label} this week. ${label} enters this day.`
+          : `This day was with ${label} before the truck moved. ${label} entered it.`
+      }
+    >
+      <span className="font-medium">{after ? 'N/A' : 'Counted'}</span>
+      <span className="truncate">
+        {after ? 'moved to ' : 'under '}
+        {label}
+      </span>
+      {typeof e?.amount === 'number' && <span className="mono">{money(e.amount)}</span>}
     </div>
   );
 }
@@ -384,10 +419,41 @@ export function GrossPage() {
             ? 'You can change the drivers of your own group. Other groups are view only.'
             : null;
   const planCls = (n: number | null) => (n === null ? '' : n < 0 ? 'text-danger' : 'text-ok');
+  type Row = GrossWeekResponse['trucks'][number];
+  // A truck moved to another group this week has a row in each group; a day is entered in the
+  // row of the group it belongs to (days_owner).
+  const ownerAt = (t: Row, i: number) => t.days_owner?.[i] ?? t.dispatcher_id;
+  const isOwn = (t: Row, i: number) => ownerAt(t, i) === t.dispatcher_id;
+  const split = (t: Row) => w.days.some((_, i) => !isOwn(t, i));
+  const groupName = (id: string | null) =>
+    titleCase(
+      (id && (w.group_names?.[id] ?? w.groups.find((g) => g.dispatcher_id === id)?.label)) ||
+        (id ? 'another group' : 'Upcoming'),
+    );
+  /** The other group of this day, and whether the day is after this row's own days. */
+  const other = (t: Row, i: number) => ({
+    label: groupName(ownerAt(t, i)),
+    after: w.days.slice(0, i).some((_, j) => isOwn(t, j)),
+  });
   // Week total and Plan reach from the entries on screen, so they move as soon as an amount is
   // saved: Plan reach starts at minus the weekly plan (-$8,000) and rises with every amount.
-  const totalOf = (truck: string) => truckWeekTotal(w.entries, truck);
-  const reachOf = (truck: string) => planReach(totalOf(truck), w.plan_reach) ?? -w.plan_reach;
+  // Total: this row's own days; Plan reach: the truck's whole week (both groups).
+  const totalOf = (t: Row) =>
+    Math.round(
+      w.days.reduce((s, d, i) => s + (isOwn(t, i) ? (entry(d, t.truck_id)?.amount ?? 0) : 0), 0) *
+        100,
+    ) / 100;
+  const reachOf = (t: Row) =>
+    planReach(totalOf(t) + (t.others_total ?? 0), w.plan_reach) ?? -w.plan_reach;
+  /** Under the driver of a split row: where the truck went or came from. */
+  const moveNote = (t: Row) => {
+    if (!split(t)) return null;
+    const firstOther = w.days.findIndex((_, i) => !isOwn(t, i));
+    const firstOwn = w.days.findIndex((_, i) => isOwn(t, i));
+    return firstOwn < firstOther
+      ? `Moved to ${groupName(ownerAt(t, firstOther))} from ${DAY_NAMES[firstOther]}`
+      : `From ${groupName(ownerAt(t, firstOther))} since ${DAY_NAMES[firstOwn]}`;
+  };
   const reachText = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
   // Group titles as the Board sheet writes them (Main Disp, Main Upd, Afterhours).
   const headerOf = (id: string | null) =>
@@ -499,11 +565,13 @@ export function GrossPage() {
                   <div className="flex justify-center px-1 pt-1">{title(g, editable)}</div>
                   {trucks.map((t) => {
                     const e = entry(day, t.truck_id);
+                    const di = w.days.indexOf(day);
+                    const own = isOwn(t, di);
                     return (
                       <div
                         key={t.truck_id}
                         data-truck={t.truck_id}
-                        aria-readonly={!editable || undefined}
+                        aria-readonly={!editable || !own || undefined}
                         className="panel flex flex-col gap-2.5 !rounded-[18px] p-3"
                       >
                         <div className="flex items-start gap-2">
@@ -512,20 +580,27 @@ export function GrossPage() {
                             <span className="text-[12px] text-muted">
                               Unit <span className="mono text-text">{t.unit}</span>
                             </span>
+                            {moveNote(t) && (
+                              <span className="text-[11px] text-warn">{moveNote(t)}</span>
+                            )}
                           </span>
                           <span className="flex flex-col items-end text-[12px]">
                             <span className="text-muted">
                               Week{' '}
                               <b className="mono font-semibold text-text">
-                                {totalOf(t.truck_id) ? money(totalOf(t.truck_id)) : '—'}
+                                {totalOf(t) ? money(totalOf(t)) : '—'}
                               </b>
                             </span>
-                            <span className={`mono ${planCls(reachOf(t.truck_id))}`}>
-                              {reachText(reachOf(t.truck_id))}
+                            <span className={`mono ${planCls(reachOf(t))}`}>
+                              {reachText(reachOf(t))}
                             </span>
                           </span>
                         </div>
-                        {editable ? (
+                        {!own ? (
+                          <div className="grid grid-cols-2">
+                            <OtherGroupDay big {...other(t, di)} e={e} />
+                          </div>
+                        ) : editable ? (
                           <div className="grid grid-cols-2 gap-2">
                             <GrossInput
                               big
@@ -637,12 +712,26 @@ export function GrossPage() {
                         <span className="block truncate pt-1 font-medium" title={t.driver}>
                           {titleCase(t.driver)}
                         </span>
+                        {moveNote(t) && (
+                          <span
+                            className="block truncate text-[11px] text-warn"
+                            title={moveNote(t) ?? undefined}
+                          >
+                            {moveNote(t)}
+                          </span>
+                        )}
                       </td>
                       <td className="col-unit mono">
                         <span className="block pt-1">{t.unit}</span>
                       </td>
-                      {w.days.map((d) => {
+                      {w.days.map((d, i) => {
                         const e = entry(d, t.truck_id);
+                        if (!isOwn(t, i))
+                          return (
+                            <td key={d}>
+                              <OtherGroupDay {...other(t, i)} e={e} />
+                            </td>
+                          );
                         if (!editable)
                           return (
                             <td key={d}>
@@ -688,15 +777,19 @@ export function GrossPage() {
                       })}
                       <td className="mono text-right">
                         <span className="block pt-1 font-medium">
-                          {totalOf(t.truck_id) ? (
-                            money(totalOf(t.truck_id))
-                          ) : (
-                            <span className="text-faint">—</span>
-                          )}
+                          {totalOf(t) ? money(totalOf(t)) : <span className="text-faint">—</span>}
                         </span>
+                        {split(t) && (t.others_total ?? 0) > 0 && (
+                          <span
+                            className="block text-[10.5px] text-muted"
+                            title="Gross of this truck's days in the other group"
+                          >
+                            +{money(t.others_total)} other
+                          </span>
+                        )}
                       </td>
-                      <td className={`mono !pr-3.5 text-right ${planCls(reachOf(t.truck_id))}`}>
-                        <span className="block pt-1">{reachText(reachOf(t.truck_id))}</span>
+                      <td className={`mono !pr-3.5 text-right ${planCls(reachOf(t))}`}>
+                        <span className="block pt-1">{reachText(reachOf(t))}</span>
                       </td>
                     </tr>
                   )),

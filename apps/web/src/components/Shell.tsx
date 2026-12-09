@@ -20,6 +20,7 @@ import {
   Monitor,
   Moon,
   Package,
+  PiggyBank,
   Search,
   Settings2,
   Sun,
@@ -307,14 +308,21 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
           </NavItem>
         )}
         {isCeoView && (
-          <>
-            <NavItem to="/gross/history" icon={<History size={16} />} onNavigate={onNavigate}>
-              Gross history
-            </NavItem>
-            <NavItem to="/fleet" icon={<Users size={16} />} onNavigate={onNavigate}>
-              Drivers
-            </NavItem>
-          </>
+          <NavItem to="/gross/history" icon={<History size={16} />} onNavigate={onNavigate}>
+            Gross history
+          </NavItem>
+        )}
+        {/* Dispatchers: own Save board; admin and CEO: every dispatcher's in one table. */}
+        {can(me.user.role, 'save.view') && (
+          <NavItem to="/save" icon={<PiggyBank size={16} />} onNavigate={onNavigate}>
+            Save board
+          </NavItem>
+        )}
+        {/* Admin and CEO: every driver; dispatchers and updaters: their own drivers. */}
+        {can(me.user.role, 'drivers.edit') && (
+          <NavItem to="/fleet" icon={<Users size={16} />} onNavigate={onNavigate}>
+            Drivers
+          </NavItem>
         )}
         <NavItem to="/yesterday" icon={<CalendarClock size={16} />} onNavigate={onNavigate}>
           Yesterday

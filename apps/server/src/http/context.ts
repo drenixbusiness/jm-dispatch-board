@@ -13,6 +13,7 @@ import type { DailyJobs } from '../sync/daily.js';
 import type { Metrics } from '../core/metrics.js';
 import type { Insights } from '../core/insights.js';
 import type { Datatruck } from '../core/datatruck.js';
+import type { SaveBoard } from '../core/saveboard.js';
 
 export interface HttpConfig {
   appOrigin: string;
@@ -42,6 +43,7 @@ export interface AppContext {
   daily: DailyJobs;
   metrics: Metrics;
   insights: Insights;
+  save: SaveBoard;
   datatruck?: Datatruck;
   /** The server clock (a fixed clock in tests). */
   now: () => Date;

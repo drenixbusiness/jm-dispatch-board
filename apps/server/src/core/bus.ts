@@ -3,7 +3,14 @@
  * that reconnects with Last-Event-ID can catch up; if it is too far behind it gets `resync`.
  */
 export type StreamEventType =
-  'truck.updated' | 'gross.updated' | 'ref.updated' | 'sync.status' | 'alert' | 'mode' | 'resync';
+  | 'truck.updated'
+  | 'gross.updated'
+  | 'save.updated'
+  | 'ref.updated'
+  | 'sync.status'
+  | 'alert'
+  | 'mode'
+  | 'resync';
 
 export interface StreamEvent {
   id: number;

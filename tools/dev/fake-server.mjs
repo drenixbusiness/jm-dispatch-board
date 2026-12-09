@@ -19,6 +19,7 @@ const env = {
   SHEET_USERS_ID: 'fake-users-000001',
   SHEET_LOGS_ID: 'fake-logs-0000001',
   SHEET_GROSS_ARCHIVE_ID: 'fake-archive-00001',
+  SHEET_SAVE_BOARD_ID: 'fake-saveboard-0001',
   ADMIN_EMAIL: 'owner@example.com',
   JM_MUTATING_PER_MINUTE: process.env.JM_MUTATING_PER_MINUTE ?? '5000',
 };

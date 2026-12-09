@@ -89,7 +89,7 @@ export const parseTrucks = (g: Grid | undefined): Truck[] =>
     }));
 
 export const parseDrivers = (g: Grid | undefined): Driver[] =>
-  records(g, HEADERS.Drivers)
+  records(g, HEADERS.Drivers, NEW_COLUMNS.Drivers)
     .filter((r) => str(r.driver_id).trim() !== '')
     .map((r) => ({
       driver_id: str(r.driver_id).trim(),
@@ -97,6 +97,7 @@ export const parseDrivers = (g: Grid | undefined): Driver[] =>
       phone: normalizePhone(str(r.phone)),
       truck_id: cleanText(str(r.truck_id)) || null,
       active: bool(r.active, true),
+      notes: cleanText(str(r.notes)),
     }));
 
 export const parseDispatchers = (g: Grid | undefined): Dispatcher[] =>

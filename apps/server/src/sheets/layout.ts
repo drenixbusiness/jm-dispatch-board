@@ -43,7 +43,7 @@ export const TECHNICAL_TABS = BOARD_TAB_ORDER.slice(4);
 
 export const HEADERS = {
   Trucks: ['truck_id', 'unit', 'eq', 'dispatcher_id', 'sort_order', 'active'],
-  Drivers: ['driver_id', 'name', 'phone', 'truck_id', 'active'],
+  Drivers: ['driver_id', 'name', 'phone', 'truck_id', 'active', 'notes'],
   Dispatchers: ['dispatcher_id', 'name', 'label', 'sort_order', 'shift_id'],
   Shifts: ['shift_id', 'name', 'team', 'members', 'start_local', 'end_local', 'days'],
   Statuses: ['code', 'hotkey', 'color_name', 'group', 'sort_order', 'active'],
@@ -109,6 +109,8 @@ export const HEADERS = {
  */
 export const NEW_COLUMNS: Partial<Record<keyof typeof HEADERS, readonly string[]>> = {
   Users: ['dispatcher_ids', 'read_only'],
+  // Added on the first driver save (SheetOps.upsertRow extends the header) or by setup-sheets.
+  Drivers: ['notes'],
   Gross_Daily: ['dispatcher_id', 'driver', ...LOAD_DETAIL_FIELDS],
 };
 

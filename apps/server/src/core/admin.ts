@@ -4,8 +4,12 @@
  * and recorded as an Events row (entity_type ref/user/setting/mode) through the outbox.
  */
 import {
+  addDays,
+  businessDay,
   canManageUser,
   cleanText,
+  mondayOf,
+  type GrossDaily,
   normalizePhone,
   normalizeUnit,
   PASSWORD_MIN_LENGTH,
@@ -44,8 +48,23 @@ import type { SheetOps } from '../sync/sheetops.js';
 import { hashPassword, tempPassword, verifyPassword } from '../auth/passwords.js';
 import type { Sessions } from '../auth/sessions.js';
 import type { OpsLog } from './opslog.js';
-import { AppError } from './service.js';
+import { AppError, grossSheetRow } from './service.js';
+import type { TruckMove } from './state.js';
 import type { CellValue } from '../sheets/client.js';
+
+/** Truck moves between groups, per truck and oldest first (see BoardState.grossOwner). */
+export function loadTruckMoves(db: DB): Map<string, TruckMove[]> {
+  const out = new Map<string, TruckMove[]>();
+  const rows = db
+    .prepare('SELECT truck_id, day, from_id, to_id FROM truck_moves ORDER BY truck_id, day')
+    .all() as (TruckMove & { truck_id: string })[];
+  for (const { truck_id, ...m } of rows) {
+    const list = out.get(truck_id) ?? [];
+    list.push(m);
+    out.set(truck_id, list);
+  }
+  return out;
+}
 
 type Actor = { user_id: string; username: string; role: Role };
 
@@ -189,6 +208,22 @@ export class AdminService {
     if (!cur) throw new AppError('VAL-004');
     if (input.dispatcher_id && !this.st.dispatcher(input.dispatcher_id))
       throw new AppError('VAL-004');
+    // Another group: from which day of this week (today unless chosen). The days before stay
+    // with the old group in Gross.
+    const moving =
+      input.dispatcher_id !== undefined &&
+      (input.dispatcher_id ?? null) !== (cur.dispatcher_id ?? null);
+    let move: { day: string; from: string | null } | null = null;
+    if (moving) {
+      const today = businessDay(this.now());
+      const day = input.effective_day ?? today;
+      if (day < mondayOf(today) || day > today)
+        throw new AppError('VAL-002', {
+          field: 'effective_day',
+          message: 'Choose a day of this week, up to today.',
+        });
+      move = { day, from: this.st.grossOwner(id, addDays(day, -1)) };
+    }
     const next: Truck = {
       ...cur,
       ...(input.unit !== undefined ? { unit: normalizeUnit(input.unit) } : {}),
@@ -198,7 +233,8 @@ export class AdminService {
       ...(input.active !== undefined ? { active: input.active } : {}),
     };
     await this.writeTruck(next);
-    for (const k of Object.keys(input) as (keyof Truck)[]) {
+    for (const k of Object.keys(input) as (keyof typeof input)[]) {
+      if (k === 'effective_day') continue;
       this.audit(actor, 'ref', id, `truck.${k}`, String(cur[k] ?? ''), String(next[k] ?? ''));
     }
     Object.assign(cur, next);
@@ -206,19 +242,78 @@ export class AdminService {
       this.st.rows.delete(id);
       this.d.db.prepare('DELETE FROM trucks_state WHERE truck_id = ?').run(id);
     } else this.ensureRow(next);
+    if (move) this.recordMove(actor, id, move.day, move.from, next.dispatcher_id ?? null);
     this.changed('trucks', true);
     return next;
   }
 
+  /**
+   * Remember that the truck belongs to `to` from `day` on (moves after that day are replaced)
+   * and give that group the Gross already entered for those days.
+   */
+  private recordMove(
+    actor: Actor,
+    truckId: string,
+    day: string,
+    from: string | null,
+    to: string | null,
+  ): void {
+    const db = this.d.db;
+    const kept = (this.st.moves.get(truckId) ?? []).filter((m) => m.day < day);
+    const at = this.now();
+    db.transaction(() => {
+      db.prepare('DELETE FROM truck_moves WHERE truck_id = ? AND day >= ?').run(truckId, day);
+      if (from !== to) {
+        db.prepare(
+          'INSERT INTO truck_moves(truck_id, day, from_id, to_id, at, by) VALUES(?, ?, ?, ?, ?, ?)',
+        ).run(truckId, day, from, to, at.toISOString(), actor.username);
+        kept.push({ day, from_id: from, to_id: to });
+      }
+      const rows = db
+        .prepare('SELECT * FROM gross_daily WHERE truck_id = ? AND work_day >= ?')
+        .all(truckId, day) as GrossDaily[];
+      for (const r of rows) {
+        if ((r.dispatcher_id ?? null) === to) continue;
+        db.prepare(
+          'UPDATE gross_daily SET dispatcher_id = ? WHERE work_day = ? AND truck_id = ?',
+        ).run(to, r.work_day, truckId);
+        enqueue(db, {
+          event: makeEvent({
+            at,
+            request_id: randomUUID(),
+            changed_by: actor.username,
+            entity_type: 'gross',
+            entity_id: `${r.work_day}|${truckId}`,
+            field_name: 'dispatcher_id',
+            old_value: r.dispatcher_id ?? '',
+            new_value: to ?? '',
+            source: 'BOARD',
+            version: 0,
+          }),
+          cells: [
+            {
+              kind: 'gross',
+              work_day: r.work_day,
+              truck_id: truckId,
+              row: grossSheetRow({ ...r, dispatcher_id: to }),
+            },
+          ],
+        });
+      }
+    })();
+    this.st.moves.set(truckId, kept);
+  }
+
   // ---------------- drivers
   private writeDriver(d: Driver): Promise<void> {
-    return this.d.ops.upsertRow(this.d.engine.ids.board, TABS.drivers, d.driver_id, [
+    return this.d.ops.upsertRow(
+      this.d.engine.ids.board,
+      TABS.drivers,
       d.driver_id,
-      d.name,
-      d.phone,
-      d.truck_id ?? '',
-      B(d.active),
-    ]);
+      [d.driver_id, d.name, d.phone, d.truck_id ?? '', B(d.active), d.notes],
+      // An older Drivers tab has no "notes" header yet: add it, or the notes would be lost.
+      HEADERS.Drivers,
+    );
   }
 
   async createDriver(actor: Actor, input: z.infer<typeof driverCreateSchema>): Promise<Driver> {
@@ -234,6 +329,7 @@ export class AdminService {
       phone: normalizePhone(input.phone),
       truck_id: input.truck_id,
       active: true,
+      notes: cleanText(input.notes),
     };
     await this.writeDriver(d);
     this.st.ref.drivers.push(d);
@@ -257,6 +353,7 @@ export class AdminService {
       ...(input.phone !== undefined ? { phone: normalizePhone(input.phone) } : {}),
       ...(input.truck_id !== undefined ? { truck_id: input.truck_id } : {}),
       ...(input.active !== undefined ? { active: input.active } : {}),
+      ...(input.notes !== undefined ? { notes: cleanText(input.notes) } : {}),
     };
     await this.writeDriver(next);
     for (const k of Object.keys(input) as (keyof Driver)[]) {
@@ -265,6 +362,23 @@ export class AdminService {
     Object.assign(cur, next);
     this.changed('drivers', true);
     return next;
+  }
+
+  /** Removes the driver's row (blanked, like a deleted user). Gross history keeps the name. */
+  async deleteDriver(actor: Actor, id: string): Promise<void> {
+    const i = this.st.ref.drivers.findIndex((d) => d.driver_id === id);
+    const cur = this.st.ref.drivers[i];
+    if (!cur) throw new AppError('VAL-004');
+    await this.d.ops.upsertRow(
+      this.d.engine.ids.board,
+      TABS.drivers,
+      id,
+      HEADERS.Drivers.map(() => ''),
+    );
+    this.st.ref.drivers.splice(i, 1);
+    const truck = cur.truck_id ? ` (${cur.truck_id})` : '';
+    this.audit(actor, 'ref', id, 'deleted', `${cur.name}${truck}`, '');
+    this.changed('drivers', true);
   }
 
   // ---------------- dispatchers
@@ -282,15 +396,25 @@ export class AdminService {
     actor: Actor,
     input: z.infer<typeof dispatcherCreateSchema>,
   ): Promise<Dispatcher> {
+    const name = cleanText(input.name).toUpperCase();
+    const label = cleanText(input.label) || name;
+    // Two groups with one name would make the board, Gross and the user form ambiguous.
+    const taken = this.st.ref.dispatchers.some(
+      (x) => x.name.toUpperCase() === name || x.label.toUpperCase() === label.toUpperCase(),
+    );
+    if (taken)
+      throw new AppError('VAL-002', { field: 'name', message: 'This group already exists.' });
+    const last = Math.max(0, ...this.st.ref.dispatchers.map((x) => x.sort_order));
     const d: Dispatcher = {
       dispatcher_id: nextId(
         'D',
         this.st.ref.dispatchers.map((x) => x.dispatcher_id),
         1,
       ),
-      name: cleanText(input.name).toUpperCase(),
-      label: cleanText(input.label) || cleanText(input.name).toUpperCase(),
-      sort_order: input.sort_order,
+      name,
+      label,
+      // No number given: the new group goes after the others.
+      sort_order: input.sort_order ?? Math.min(99, last + 1),
       shift_id: input.shift_id,
     };
     await this.writeDispatcher(d);
@@ -307,6 +431,16 @@ export class AdminService {
   ): Promise<Dispatcher> {
     const cur = this.st.ref.dispatchers.find((d) => d.dispatcher_id === id);
     if (!cur) throw new AppError('VAL-004');
+    const rename = [input.name, input.label]
+      .filter((v): v is string => !!v)
+      .map((v) => cleanText(v).toUpperCase());
+    const clash = this.st.ref.dispatchers.some(
+      (x) =>
+        x.dispatcher_id !== id &&
+        rename.some((v) => v === x.name.toUpperCase() || v === x.label.toUpperCase()),
+    );
+    if (clash)
+      throw new AppError('VAL-002', { field: 'name', message: 'This group already exists.' });
     const next: Dispatcher = {
       ...cur,
       ...input,

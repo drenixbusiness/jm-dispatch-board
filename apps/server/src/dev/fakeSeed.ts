@@ -137,7 +137,11 @@ function archiveSample(monday: string, seed: number): { title: string; grid: Cel
 export async function createSeededFake(
   cfg: Pick<
     Config,
-    'SHEET_BOARD_ID' | 'SHEET_USERS_ID' | 'SHEET_LOGS_ID' | 'SHEET_GROSS_ARCHIVE_ID'
+    | 'SHEET_BOARD_ID'
+    | 'SHEET_USERS_ID'
+    | 'SHEET_LOGS_ID'
+    | 'SHEET_GROSS_ARCHIVE_ID'
+    | 'SHEET_SAVE_BOARD_ID'
   >,
   opts2: { grossHistoryWeeks?: number; now?: Date } = {},
 ): Promise<FakeSheets> {
@@ -156,6 +160,14 @@ export async function createSeededFake(
   await setupBoard(fake, cfg.SHEET_BOARD_ID, opts, quiet);
   await setupUsers(fake, cfg.SHEET_USERS_ID, opts, quiet);
   await setupLogs(fake, cfg.SHEET_LOGS_ID, opts, quiet);
+  if (cfg.SHEET_SAVE_BOARD_ID) {
+    // A new Google spreadsheet: one empty "Sheet1".
+    fake.createSpreadsheet(cfg.SHEET_SAVE_BOARD_ID);
+    await fake.spreadsheets.batchUpdate({
+      spreadsheetId: cfg.SHEET_SAVE_BOARD_ID,
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Sheet1' } } }] },
+    });
+  }
 
   const statuses = MIX.flatMap(([s, n]) => Array.from({ length: n }, () => s));
   statuses.push('UPCOMING', 'UPCOMING', 'UPCOMING');

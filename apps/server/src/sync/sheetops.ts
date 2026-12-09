@@ -33,13 +33,15 @@ export class SheetOps {
 
   /**
    * Insert or replace a whole row identified by the value in column A.
-   * `values` is the full row in header order.
+   * `values` is the full row in header order. With `header`, a header row that is the start of
+   * it (an older tab, before columns were added at the end) is extended first.
    */
   async upsertRow(
     spreadsheetId: string,
     tab: string,
     key: string,
     values: CellValue[],
+    header?: readonly string[],
   ): Promise<void> {
     if (this.engine.state.degraded) throw new SheetsUnavailable('Google Sheets is unavailable');
     await this.engine.lock.run(async () => {
@@ -55,6 +57,7 @@ export class SheetOps {
         );
         const keys = (col.data.values ?? []).map((r) => str((r as CellValue[])[0]).trim());
         const idx = keys.findIndex((k, i) => i > 0 && k === key);
+        if (header) await this.extendHeader(spreadsheetId, tab, header);
         await this.waitBudget();
         if (idx > 0) {
           await withTimeout(
@@ -86,5 +89,36 @@ export class SheetOps {
         throw new SheetsUnavailable(err instanceof Error ? err.message : String(err));
       }
     });
+  }
+
+  /** Append missing trailing header cells. A header in another order is left as it is. */
+  private async extendHeader(
+    spreadsheetId: string,
+    tab: string,
+    header: readonly string[],
+  ): Promise<void> {
+    const res = await withTimeout(
+      this.client.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${q(tab)}!1:1`,
+        valueRenderOption: 'FORMULA',
+      }),
+      this.timeoutMs,
+      'read header',
+    );
+    const have = ((res.data.values ?? [])[0] ?? []).map((c) => str(c as CellValue).trim());
+    if (have.length >= header.length || have.some((h, i) => h !== header[i])) return;
+    await this.waitBudget();
+    await withTimeout(
+      this.client.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          valueInputOption: 'RAW',
+          data: [{ range: `${q(tab)}!A1`, values: [[...header]] }],
+        },
+      }),
+      this.timeoutMs,
+      'extend header',
+    );
   }
 }

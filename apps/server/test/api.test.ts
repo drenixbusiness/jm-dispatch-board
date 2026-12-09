@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { getMeta, setMeta } from '../src/db.js';
 import { Datatruck } from '../src/core/datatruck.js';
+import { groupTitle } from '../src/core/saveboard.js';
 import { makeApi, ORIGIN, PW, uuid, type Api } from './api-harness.js';
 import { IDS } from './harness.js';
 import {
@@ -807,12 +808,13 @@ describe('gross', () => {
       key: 'D2',
       amount: 3000,
     });
-    expect(
-      code(await put(api, await api.login('frank'), '2026-11-05', 'T005', { amount: 1 })),
-    ).toBe('PERM-002');
-    expect(
-      (await put(api, await api.login('magnus'), '2026-11-05', 'T005', { amount: 1 })).status,
-    ).toBe(200);
+    // moved today (Fri) with no day chosen: Thursday stays Frank's, from Friday on Magnus's
+    const frank = await api.login('frank');
+    const magnus = await api.login('magnus');
+    expect((await put(api, frank, '2026-11-05', 'T005', { amount: 1 })).status).toBe(200);
+    expect(code(await put(api, magnus, '2026-11-05', 'T005', { amount: 1 }))).toBe('PERM-002');
+    expect(code(await put(api, frank, '2026-11-06', 'T005', { amount: 1 }))).toBe('PERM-002');
+    expect((await put(api, magnus, '2026-11-06', 'T005', { amount: 1 })).status).toBe(200);
   });
 });
 
@@ -980,6 +982,443 @@ describe('admin: users', () => {
 });
 
 describe('CEO insights and admin metrics', () => {
+  it('drivers: CEO edits, removes and deletes; dispatchers and updaters edit their own only', async () => {
+    const api = await makeApi();
+    const [ceo, magnus, dave, avazbek] = await Promise.all(
+      ['ceo', 'magnus', 'dave', 'avaz'].map((u) => api.login(u)),
+    );
+    type D = { driver_id: string; name: string; truck_id: string | null };
+    type T = { truck_id: string; dispatcher_id: string | null };
+    const list = async <X>(auth: typeof ceo, kind: string) =>
+      ((await api.call('GET', `/api/ref/${kind}`, { auth })).body as { items: X[] }).items;
+    const trucks = await list<T>(ceo, 'trucks');
+    const drivers = await list<D>(ceo, 'drivers');
+    const groupOf = (d: D) => trucks.find((t) => t.truck_id === d.truck_id)?.dispatcher_id;
+    const inGroup = (g: string) => drivers.find((d) => groupOf(d) === g) as D;
+    const own = inGroup('D1');
+    const others = inGroup('D2');
+    // a driver outside Dave's groups (D1-D3): another group or no group at all
+    const far = drivers.find((d) => !['D1', 'D2', 'D3'].includes(groupOf(d) ?? '')) as D;
+    expect(far).toBeDefined();
+
+    // a dispatcher sees only the drivers of the own group
+    const mine = await list<D>(magnus, 'drivers');
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((d) => groupOf(d) === 'D1')).toBe(true);
+    expect((await list<T>(magnus, 'trucks')).every((t) => t.dispatcher_id === 'D1')).toBe(true);
+    // ... and fixes name and phone of an own driver
+    const edit = (auth: typeof ceo, d: D, body: object) =>
+      api.call('PATCH', `/api/ref/drivers/${d.driver_id}`, { auth, body });
+    const ok = await edit(magnus, own, { name: 'Fixed Name', phone: '(630) 555-0101' });
+    expect(ok.status).toBe(200);
+    expect((ok.body as { item: D & { phone: string } }).item).toMatchObject({
+      name: 'Fixed Name',
+      phone: '6305550101',
+    });
+    expect(code(await edit(magnus, others, { name: 'X' }))).toBe('PERM-002');
+    // moving, archiving or deleting stays with admin and CEO
+    expect((await edit(magnus, own, { truck_id: null })).status).toBe(403);
+    expect((await edit(magnus, own, { active: false })).status).toBe(403);
+    const del = (auth: typeof ceo, d: D) =>
+      api.call('DELETE', `/api/ref/drivers/${d.driver_id}`, { auth });
+    expect(code(await del(magnus, own))).toBe('PERM-003');
+    // an updater edits drivers of the assigned groups only; afterhours not at all
+    expect((await edit(dave, others, { phone: '6305550102' })).status).toBe(200);
+    expect(code(await edit(dave, far, { name: 'X' }))).toBe('PERM-002');
+    expect(code(await edit(avazbek, own, { name: 'X' }))).toBe('PERM-003');
+    expect(code(await api.call('GET', '/api/ref/drivers', { auth: avazbek }))).toBe('PERM-003');
+
+    // the CEO takes a driver out of the group (off the truck) and deletes another for good
+    expect((await edit(ceo, others, { truck_id: null })).status).toBe(200);
+    expect(
+      (await list<D>(ceo, 'drivers')).find((d) => d.driver_id === others.driver_id),
+    ).toMatchObject({ truck_id: null });
+    expect((await del(ceo, far)).status).toBe(204);
+    expect((await list<D>(ceo, 'drivers')).some((d) => d.driver_id === far.driver_id)).toBe(false);
+    expect(code(await del(ceo, far))).toBe('VAL-004');
+  });
+
+  it('a truck moved mid-week: old group keeps the days before, new group enters the rest', async () => {
+    const api = await makeApi(); // Fri 2026-11-06; week 11-02 .. 11-08
+    const [ceo, magnus, frank] = await Promise.all(
+      ['ceo', 'magnus', 'frank'].map((u) => api.login(u)),
+    );
+    const put = (auth: typeof ceo, day: string, amount: number) =>
+      api.call('PUT', `/api/gross/${day}/T001`, { auth, body: { request_id: uuid(), amount } });
+    // T001 is Magnus's (D1): Mon, Tue and Wed entered before the move
+    for (const day of ['2026-11-02', '2026-11-03', '2026-11-04'])
+      expect((await put(magnus, day, 1000)).status).toBe(200);
+    const move = (body: object) =>
+      api.call('PATCH', '/api/ref/trucks/T001', {
+        auth: ceo,
+        body: { dispatcher_id: 'D2', ...body },
+      });
+    // the start day must be in this week and not after today
+    expect(code(await move({ effective_day: '2026-10-30' }))).toBe('VAL-002');
+    expect(code(await move({ effective_day: '2026-11-07' }))).toBe('VAL-002');
+    // the driver works for Frank (D2) from Wednesday on
+    expect((await move({ effective_day: '2026-11-04' })).status).toBe(200);
+
+    type Week = {
+      days: string[];
+      trucks: {
+        truck_id: string;
+        dispatcher_id: string | null;
+        days_owner: (string | null)[];
+        total: number;
+        others_total: number;
+      }[];
+      entries: { work_day: string; truck_id: string; dispatcher_id: string | null }[];
+    };
+    const week = async (auth: typeof ceo) =>
+      (await api.call('GET', '/api/gross?week=2026-11-02', { auth })).body as Week;
+    const split = ['D1', 'D1', 'D2', 'D2', 'D2', 'D2', 'D2'];
+    // the CEO sees the truck in both groups, each with its own days
+    const all = (await week(ceo)).trucks.filter((t) => t.truck_id === 'T001');
+    expect(all.map((t) => t.dispatcher_id).sort()).toEqual(['D1', 'D2']);
+    expect(all.every((t) => JSON.stringify(t.days_owner) === JSON.stringify(split))).toBe(true);
+    expect(all.find((t) => t.dispatcher_id === 'D1')).toMatchObject({
+      total: 2000,
+      others_total: 1000,
+    });
+    expect(all.find((t) => t.dispatcher_id === 'D2')).toMatchObject({
+      total: 1000,
+      others_total: 2000,
+    });
+    // Magnus: the row for his two days; the entries of Frank's days are not his to see
+    const m = await week(magnus);
+    expect(m.trucks.filter((t) => t.truck_id === 'T001').map((t) => t.dispatcher_id)).toEqual([
+      'D1',
+    ]);
+    // not Frank's Gross, not even as a sum
+    expect(m.trucks.find((t) => t.truck_id === 'T001')).toMatchObject({
+      total: 2000,
+      others_total: 0,
+    });
+    // he still sees the name of the group the truck went to
+    expect((m as Week & { group_names: Record<string, string> }).group_names.D2).toBeTruthy();
+    expect(
+      m.entries
+        .filter((e) => e.truck_id === 'T001')
+        .map((e) => e.work_day)
+        .sort(),
+    ).toEqual(['2026-11-02', '2026-11-03']);
+    // Wednesday, entered before the move, now counts for Frank
+    const f = await week(frank);
+    expect(
+      f.entries.find((e) => e.truck_id === 'T001' && e.work_day === '2026-11-04'),
+    ).toMatchObject({
+      dispatcher_id: 'D2',
+    });
+    // each enters only own days
+    expect((await put(magnus, '2026-11-03', 1200)).status).toBe(200);
+    expect(code(await put(magnus, '2026-11-05', 500))).toBe('PERM-002');
+    expect(code(await put(frank, '2026-11-02', 500))).toBe('PERM-002');
+    const thu = await put(frank, '2026-11-05', 900);
+    expect(thu.status).toBe(200);
+    expect((thu.body as { dispatcher_id: string }).dispatcher_id).toBe('D2');
+    // Top dispatchers count each day for its own group
+    const dash = (await api.call('GET', '/api/dashboard', { auth: ceo })).body as {
+      by_dispatcher: { dispatcher_id: string; week: number }[];
+    };
+    const wk = (id: string) => dash.by_dispatcher.find((x) => x.dispatcher_id === id)?.week ?? 0;
+    expect(wk('D1')).toBeGreaterThanOrEqual(2200);
+    const before = wk('D2');
+    expect(before).toBeGreaterThanOrEqual(1900);
+    // the move survives a restart (it is in SQLite)
+    const { loadTruckMoves } = await import('../src/core/admin.js');
+    expect(loadTruckMoves(api.ctx.db).get('T001')).toEqual([
+      { day: '2026-11-04', from_id: 'D1', to_id: 'D2' },
+    ]);
+  });
+
+  it('Save board: own rows per dispatcher, all for the CEO, a tab per dispatcher in the sheet', async () => {
+    const api = await makeApi();
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.save,
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Sheet1' } } }] },
+    });
+    const [ceo, magnus, frank, dave] = await Promise.all(
+      ['ceo', 'magnus', 'frank', 'dave'].map((u) => api.login(u)),
+    );
+    const add = (auth: typeof ceo, body: object) => api.call('POST', '/api/save', { auth, body });
+    const row = {
+      load_id: '6PH3205',
+      driver: 'BRICENO HARRY',
+      day: '2026-11-03',
+      booked_rate: 1200,
+      driver_rate: 1150,
+      note: '',
+    };
+    // Magnus saved $50 on one load and added $68 on another
+    const a = await add(magnus, row);
+    expect(a.status).toBe(201);
+    expect(a.body).toMatchObject({ dispatcher_id: 'D1', amount: 50, kind: 'Saved' });
+    const b = await add(magnus, {
+      ...row,
+      load_id: '6SR7423',
+      day: '2026-11-04',
+      booked_rate: 1022,
+      driver_rate: 1090,
+      dispatcher_id: 'D2', // ignored: a dispatcher writes to own group
+    });
+    expect(b.body).toMatchObject({ dispatcher_id: 'D1', amount: -68, kind: 'Added' });
+    // the same load twice in one group is refused
+    expect(code(await add(magnus, { ...row, load_id: '6ph3205' }))).toBe('VAL-002');
+    // Frank has his own row; the same load ID in another group is fine
+    expect((await add(frank, { ...row, driver: 'SIMPSON SHAWN' })).status).toBe(201);
+    // updaters have no Save board
+    expect(code(await api.call('GET', '/api/save', { auth: dave }))).toBe('PERM-003');
+    expect(code(await add(dave, row))).toBe('PERM-003');
+
+    type View = { entries: { id: string; dispatcher_id: string; load_id: string }[] };
+    const view = async (auth: typeof ceo) =>
+      ((await api.call('GET', '/api/save', { auth })).body as View).entries;
+    expect((await view(magnus)).map((e) => e.load_id).sort()).toEqual(['6PH3205', '6SR7423']);
+    expect((await view(frank)).map((e) => e.dispatcher_id)).toEqual(['D2']);
+    expect(await view(ceo)).toHaveLength(3);
+    // Frank cannot change or delete Magnus's row; Magnus and the CEO can
+    const id = (a.body as { id: string }).id;
+    expect(
+      code(await api.call('PATCH', `/api/save/${id}`, { auth: frank, body: { driver_rate: 1 } })),
+    ).toBe('PERM-002');
+    expect(code(await api.call('DELETE', `/api/save/${id}`, { auth: frank }))).toBe('PERM-002');
+    const p = await api.call('PATCH', `/api/save/${id}`, {
+      auth: magnus,
+      body: { driver_rate: 1300, note: 'Driver asked for more' },
+    });
+    expect(p.body).toMatchObject({ amount: -100, kind: 'Added', note: 'Driver asked for more' });
+    // a CEO adds for any group (the group must be given)
+    expect(code(await add(ceo, { ...row, load_id: 'C1' }))).toBe('VAL-002');
+    expect((await add(ceo, { ...row, load_id: 'C1', dispatcher_id: 'D1' })).status).toBe(201);
+
+    // the sheet: one tab per dispatcher, the header of the team's board, Sheet1 gone
+    expect(await api.ctx.save.syncSheet()).toBe(2);
+    await api.ctx.save.syncSheet();
+    const meta = await api.fake.spreadsheets.get({ spreadsheetId: IDS.save });
+    const titles = (meta.data.sheets ?? []).map((s) => s.properties?.title);
+    const d1 = groupTitle(api.ctx.state.dispatcher('D1')?.label ?? '');
+    const d2 = groupTitle(api.ctx.state.dispatcher('D2')?.label ?? '');
+    expect(titles.sort()).toEqual([d1, d2].sort());
+    const tab = api.fake.peek(IDS.save, `'${d1}'!A1:I10`);
+    expect(tab[0]).toEqual([
+      'Load ID',
+      'Driver Name',
+      'Dispatcher',
+      'Date',
+      'Booked Rate',
+      "Driver's rate",
+      'Amount',
+      'Save/Add',
+      'Note',
+    ]);
+    expect(tab.slice(1).map((r) => [r[0], r[2], r[6], r[7]])).toEqual([
+      ['6PH3205', d1, -100, 'Added'],
+      ['6SR7423', d1, -68, 'Added'],
+      ['C1', d1, 50, 'Saved'],
+    ]);
+    expect(tab[1]?.[3]).toBe(46329); // 11/03/2026 as a date
+    expect(api.fake.peek(IDS.save, `'${d2}'!A2:H2`)[0]?.[1]).toBe('SIMPSON SHAWN');
+    // a deleted row leaves the tab
+    expect((await api.call('DELETE', `/api/save/${id}`, { auth: ceo })).status).toBe(204);
+    expect(await api.ctx.save.syncSheet()).toBe(1);
+    expect(
+      api.fake
+        .peek(IDS.save, `'${d1}'!A2:A10`)
+        .map((r) => r[0])
+        .filter(Boolean),
+    ).toEqual(['6SR7423', 'C1']);
+    expect(api.ctx.save.status()).toMatchObject({ connected: true, pending: 0, error: null });
+  });
+
+  it('Save board: the old board comes in per dispatcher, from a link or a CSV, only once', async () => {
+    const api = await makeApi();
+    const [ceo, magnus] = await Promise.all(['ceo', 'magnus'].map((u) => api.login(u)));
+    const d1 = api.ctx.state.dispatcher('D1')?.label ?? '';
+    const d2 = api.ctx.state.dispatcher('D2')?.label ?? '';
+    const head = [
+      'Load ID',
+      'Driver Name',
+      'Dispatcher',
+      'Date',
+      'Booked Rate',
+      "Driver's rate",
+      'Amount',
+      'Save/Add',
+      'Note',
+    ];
+    const old = [
+      head,
+      ['6PH3205', 'BRICENO HARRY', d1.toLowerCase(), '12/15/2025', '$1,200.00', '$1,150.00'],
+      ['6SR7423', 'BRICENO HARRY', d1, '1/22/26', '$1,022.00', '$1,090.00', '-$68.00', 'Added'],
+      ['6RP1392', 'SIMPSON SHAWN', d2, '08/4/ 2026', '$1,430.00', '$1,400.00', '', '', 'late'],
+      ['', 'BRICENO HARRY', '', '12/202025', '$600.00', '$900.00'], // dispatcher from the driver
+      ['X1', 'SOMEONE', 'Nobody', '12/01/2026', '$100.00', '$50.00'], // no such group
+      ['', '', '', '', '$0.00', ''], // empty
+      [],
+    ];
+    // a link: the service account cannot open it yet
+    const OLD = 'old-board-000000000000001';
+    const imp = (auth: typeof ceo, body: object) =>
+      api.call('POST', '/api/save/import', { auth, body });
+    expect(code(await imp(ceo, { spreadsheet: OLD }))).toBe('VAL-002');
+    expect(code(await imp(magnus, { spreadsheet: OLD }))).toBe('PERM-003');
+    expect(code(await imp(ceo, { spreadsheet: IDS.save }))).toBe('VAL-002');
+    api.fake.createSpreadsheet(OLD);
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: OLD,
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Save Board' } } }] },
+    });
+    await api.fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: OLD,
+      requestBody: { valueInputOption: 'RAW', data: [{ range: "'Save Board'!A1", values: old }] },
+    });
+    // a dry run only reports
+    type Report = {
+      rows: number;
+      imported: number;
+      already: number;
+      skipped: { row: number }[];
+      by_dispatcher: { label: string; rows: number }[];
+    };
+    const link = `https://docs.google.com/spreadsheets/d/${OLD}/edit#gid=0`;
+    const dry = (await imp(ceo, { spreadsheet: link })).body as Report;
+    expect(dry).toMatchObject({ rows: 4, imported: 0, already: 0 });
+    expect(dry.skipped.map((s) => s.row)).toEqual([6]); // row 7 (only $0.00) counts as empty
+    expect(dry.by_dispatcher).toEqual([
+      expect.objectContaining({ label: d1, rows: 3 }),
+      expect.objectContaining({ label: d2, rows: 1 }),
+    ]);
+    expect(api.ctx.db.prepare('SELECT COUNT(*) n FROM save_entries').get()).toEqual({ n: 0 });
+    const done = (await imp(ceo, { spreadsheet: link, dry_run: false })).body as Report;
+    expect(done).toMatchObject({ rows: 4, imported: 4, already: 0 });
+
+    // each dispatcher sees own rows; amounts as in the old board
+    type View = { entries: { load_id: string; day: string; amount: number; note: string }[] };
+    const mine = ((await api.call('GET', '/api/save', { auth: magnus })).body as View).entries;
+    expect(mine.map((e) => [e.load_id, e.day, e.amount])).toEqual([
+      ['6SR7423', '2026-01-22', -68],
+      ['6PH3205', '2025-12-15', 50],
+      ['', '', -300],
+    ]);
+    expect(mine[2]?.note).toContain('12/202025');
+    // the same rows again, now as a CSV file: nothing new
+    const csv = old
+      .map((r) => r.map((c) => (/[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(','))
+      .join('\r\n');
+    const again = (await imp(ceo, { csv, dry_run: false })).body as Report;
+    expect(again).toMatchObject({ rows: 4, imported: 0, already: 4 });
+    // an imported row stays editable, and new rows still refuse a repeated load
+    const row = api.ctx.db.prepare("SELECT id FROM save_entries WHERE load_id = ''").get() as {
+      id: string;
+    };
+    expect(
+      (await api.call('PATCH', `/api/save/${row.id}`, { auth: magnus, body: { note: 'ok' } }))
+        .status,
+    ).toBe(200);
+    // the tabs are written
+    expect(await api.ctx.save.syncSheet()).toBe(2);
+    expect(api.fake.peek(IDS.save, `'${groupTitle(d2)}'!A2:I2`)[0]?.[0]).toBe('6RP1392');
+  });
+
+  it('team drivers: a second driver on a unit, back to solo; notes survive an older Drivers tab', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    type D = { driver_id: string; name: string; truck_id: string | null; notes: string };
+    const drivers = async () =>
+      ((await api.call('GET', '/api/ref/drivers', { auth: ceo })).body as { items: D[] }).items;
+    const onUnit = async (t: string) => (await drivers()).filter((d) => d.truck_id === t);
+    // An older sheet: the Drivers tab has no "notes" column yet.
+    api.fake.humanEdit(IDS.board, 'Drivers', 'F1', null);
+    expect(api.fake.peek(IDS.board, "'Drivers'!1:1")[0]).not.toContain('notes');
+
+    const solo = (await onUnit('T001'))[0] as D;
+    // a new second driver on T001 makes a team
+    const made = await api.call('POST', '/api/ref/drivers', {
+      auth: ceo,
+      body: {
+        name: 'Second Driver',
+        phone: '6305550199',
+        notes: 'Team since Monday',
+        truck_id: 'T001',
+      },
+    });
+    expect(made.status).toBe(201);
+    const mate = (made.body as { item: D }).item;
+    expect((await onUnit('T001')).map((d) => d.driver_id).sort()).toEqual(
+      [solo.driver_id, mate.driver_id].sort(),
+    );
+    // the header got its "notes" column, and the note is in the sheet under it
+    const sheet = api.fake.peek(IDS.board, "'Drivers'!A:F");
+    expect(sheet[0]).toContain('notes');
+    expect(sheet.find((r) => r[0] === mate.driver_id)?.[5]).toBe('Team since Monday');
+    // the board shows both names on the unit
+    const board = (await api.call('GET', '/api/board', { auth: ceo })).body as {
+      trucks: { truck_id: string; driver: string }[];
+    };
+    expect(board.trucks.find((t) => t.truck_id === 'T001')?.driver).toContain('Second Driver');
+
+    // back to solo: the mate leaves the unit and waits without a truck
+    expect(
+      (
+        await api.call('PATCH', `/api/ref/drivers/${mate.driver_id}`, {
+          auth: ceo,
+          body: { truck_id: null },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await onUnit('T001')).map((d) => d.driver_id)).toEqual([solo.driver_id]);
+    expect((await drivers()).find((d) => d.driver_id === mate.driver_id)).toMatchObject({
+      truck_id: null,
+      notes: 'Team since Monday',
+    });
+    // a dispatcher may keep the notes of an own driver up to date
+    const magnus = await api.login('magnus');
+    const note = await api.call('PATCH', `/api/ref/drivers/${solo.driver_id}`, {
+      auth: magnus,
+      body: { notes: 'Solo again' },
+    });
+    expect((note.body as { item: D }).item.notes).toBe('Solo again');
+  });
+
+  it('a new dispatcher gets a new group: added last, no duplicate names, usable at once', async () => {
+    const api = await makeApi();
+    const ceo = await api.login('ceo');
+    const before = (await api.call('GET', '/api/ref/dispatchers', { auth: ceo })).body as {
+      items: { sort_order: number }[];
+    };
+    const last = Math.max(...before.items.map((d) => d.sort_order));
+    const made = await api.call('POST', '/api/ref/dispatchers', {
+      auth: ceo,
+      body: { name: ' alex ' },
+    });
+    expect(made.status).toBe(201);
+    const group = (made.body as { item: { dispatcher_id: string } }).item;
+    expect(group).toMatchObject({ name: 'ALEX', label: 'ALEX', sort_order: last + 1 });
+    // the same name twice (any case) is refused, also as a rename of another group
+    const again = await api.call('POST', '/api/ref/dispatchers', {
+      auth: ceo,
+      body: { name: 'Alex' },
+    });
+    expect([again.status, code(again)]).toEqual([422, 'VAL-002']);
+    const rename = await api.call('PATCH', '/api/ref/dispatchers/D1', {
+      auth: ceo,
+      body: { label: 'alex' },
+    });
+    expect(code(rename)).toBe('VAL-002');
+    // the dispatcher account can use the new group right away
+    const user = await api.call('POST', '/api/admin/users', {
+      auth: ceo,
+      body: {
+        username: 'alex',
+        display_name: 'Alex',
+        role: 'dispatch',
+        dispatcher_id: group.dispatcher_id,
+      },
+    });
+    expect(user.status).toBe(201);
+  });
+
   it('Top dispatchers: gross per active truck, not the bigger total', async () => {
     const api = await makeApi(); // Fri 2026-11-06: Mon-Fri = 5 days so far
     const ceo = await api.login('ceo');

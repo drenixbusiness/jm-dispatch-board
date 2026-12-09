@@ -198,6 +198,57 @@ sudo systemctl restart jm-board
 4. Tekshirish: Admin → Metrics'da "Gross archive: 60 weeks read"; Gross history'da "Whole archive"
    tugmasi, "Summarize by: Driver". Logs jadvalida `gross.archive.read` yozuvi chiqadi.
 
+### Save board jadvalini ulash
+
+Save board sahifasi ID'siz ham ishlaydi, lekin unda ma'lumot faqat board ichida saqlanadi. Ma'lumot
+Google Sheet'ga ham yozilishi uchun:
+
+1. Google Sheet'da **Share** tugmasini bosing va service account email'iga **Editor** huquqini bering
+   (email Admin → Metrics sahifasida ko'rsatiladi).
+2. Serverda sozlamalar faylini oching:
+
+```bash
+sudo nano /etc/jm-board/env
+```
+
+Fayl oxiriga shu qatorni qo'shing:
+
+```
+SHEET_SAVE_BOARD_ID=1cpR8C7i5n1A2wB-hDOt5J9QFl6YhB6B0-fwmg0WSZyo
+```
+
+3. Saqlang (Ctrl+O, Enter, Ctrl+X) va board'ni qayta ishga tushiring:
+
+```bash
+sudo systemctl restart jm-board
+```
+
+4. Tekshirish: biror dispetcher Save board'ga birinchi yukni qo'shgandan keyin 30 soniya ichida
+   jadvalda shu dispetcher nomi bilan tab paydo bo'ladi. Bo'sh "Sheet1" o'zi o'chadi.
+
+#### Eski Save Board'ni ko'chirish (bir marta)
+
+Eski "JM LLC Dispatch board" jadvalidagi **Save Board** tabini yangi board'ga ko'chirish uchun:
+
+1. Eski jadvalda **Save Board** tabini oching. **File → Download → Comma-separated values (.csv)**
+   ni bosing.
+   - Yoki eski jadvalni service account email'iga **Viewer** huquqi bilan Share qiling va havolasini
+     ishlating. Buning uchun jadval egasi kerak bo'ladi.
+2. Board'ga CEO yoki admin bo'lib kiring. **Save board → Import old board** tugmasini bosing.
+3. CSV faylni tanlang yoki havolani qo'ying. **Check** tugmasini bosing. Hisobotda har bir
+   dispetcher uchun qatorlar soni chiqadi. Tushib qolgan qatorlar va tuzatilgan qatorlar ham
+   alohida ko'rsatiladi.
+4. **Import N rows** tugmasini bosing. Har bir qator o'z dispetcherining guruhiga tushadi.
+   30 soniya ichida yangi jadvalda har bir dispetcher uchun o'z tabi yoziladi.
+
+Qayta import qilsangiz, avval import qilingan qatorlar ikkinchi marta qo'shilmaydi. Faqat yangilari
+qo'shiladi.
+
+Old board'dagi dispetcher ismi board'dagi guruh nomiga mos kelishi kerak. Katta-kichik harf farq
+qilmaydi. Masalan, "Bob" ismi "BOB/GEORGE" guruhiga ham tushadi. Board'da guruhi yo'q dispetcherning
+qatorlari tushib qoladi va hisobotda ko'rsatiladi. Kerak bo'lsa, guruhni yarating va importni yana
+bir marta bosing.
+
 ### Datatruck havolalarini yoqish
 
 Datatruck’dagi kompaniya subdomenini va Loads uchun o‘qish huquqiga ega API tokenini

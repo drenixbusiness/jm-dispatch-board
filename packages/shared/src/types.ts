@@ -49,6 +49,8 @@ export interface Driver {
   phone: string;
   truck_id: string | null;
   active: boolean;
+  /** Free text the team keeps about the driver (CDL, home city, team or solo history…). */
+  notes: string;
 }
 
 export interface Dispatcher {
@@ -111,7 +113,7 @@ export interface EventRow {
   at_utc: string;
   at_central: string;
   changed_by: string;
-  entity_type: 'truck' | 'gross' | 'ref' | 'setting' | 'user' | 'mode';
+  entity_type: 'truck' | 'gross' | 'ref' | 'setting' | 'user' | 'mode' | 'save';
   entity_id: string;
   field_name: string;
   old_value: string;
@@ -218,21 +220,81 @@ export interface SnapshotDay {
   groups: GroupHeader[];
 }
 
+/**
+ * Save board: what a dispatcher agreed with a driver on a load. Amount = Booked rate − Driver's
+ * rate; "Saved" when the company kept money (0 or more), "Added" when it paid the driver more.
+ */
+export type SaveKind = 'Saved' | 'Added';
+
+export interface SaveEntry {
+  id: string;
+  /** The dispatcher group (one tab per group in the Save board spreadsheet). */
+  dispatcher_id: string;
+  load_id: string;
+  driver: string;
+  /** Load date, YYYY-MM-DD. */
+  day: string;
+  booked_rate: number;
+  driver_rate: number;
+  amount: number;
+  kind: SaveKind;
+  note: string;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface SaveBoardResponse {
+  entries: SaveEntry[];
+  /** Groups this user sees (a dispatcher: own group only). */
+  groups: { dispatcher_id: string; label: string }[];
+  /** Active drivers of those groups, for the Driver name suggestions. */
+  drivers: { name: string; unit: string; dispatcher_id: string }[];
+  sheet: { connected: boolean; pending: number; last_sync_at: string | null; error: string | null };
+}
+
+/** What an import from the old Save Board found (dry run) or did. */
+export interface SaveImportReport {
+  dry_run: boolean;
+  tab: string;
+  /** Rows that can go to the board (already there or new). */
+  rows: number;
+  imported: number;
+  already: number;
+  blank: number;
+  by_dispatcher: { name: string; label: string; rows: number; new_rows: number }[];
+  skipped: { row: number; reason: string }[];
+  fixed: { row: number; what: string }[];
+}
+
 export interface GrossWeekResponse {
   week: string;
   days: string[];
   groups: { dispatcher_id: string | null; label: string }[];
+  /**
+   * One row per truck and group. A truck moved to another group in the middle of the week has a
+   * row in each group; `days_owner` (same order as `days`) says whose each day is, and only the
+   * owner enters that day.
+   */
   trucks: {
     truck_id: string;
     driver: string;
     unit: string;
     dispatcher_id: string | null;
+    /** Whole week of the truck, both groups. */
     plan_reach: number | null;
+    /** This row's days only. */
     total: number;
+    days_owner: (string | null)[];
+    /** Gross of the truck's days in other groups this week (for Plan reach). */
+    others_total: number;
   }[];
   entries: GrossDaily[];
   stats: GrossStats;
   plan_reach: number;
+  /** Label of every group by id (a moved truck names the other group). */
+  group_names?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------- CEO / admin insights

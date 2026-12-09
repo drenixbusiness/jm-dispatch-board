@@ -1,20 +1,32 @@
 /**
- * Drivers (admin and CEO): every truck with its drivers, grouped by dispatcher.
- * Add a driver (on a new truck or an existing one) and attach it to a dispatcher; move a truck
- * to another dispatcher; move a driver to another truck; archive a driver or a truck.
+ * Drivers: every truck with its drivers, grouped by dispatcher.
+ * Admin and CEO: add a driver (on a new truck or an existing one) and attach it to a dispatcher;
+ * move a truck to another dispatcher; edit a driver, move them to another truck or out of the
+ * group; archive or delete a driver; archive a truck.
+ * Dispatchers and updaters: only their own groups, and only a driver's name and phone.
  * Writes go to the Trucks / Drivers tabs; the board picks the change up at once.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, UserPlus } from 'lucide-react';
 import { Fragment, useState, type FormEvent } from 'react';
-import { formatPhone, type Dispatcher, type Driver, type Truck } from '@jm/shared';
+import {
+  addDays,
+  businessDay,
+  can,
+  formatDayUS,
+  formatPhone,
+  mondayOf,
+  type Dispatcher,
+  type Driver,
+  type Truck,
+} from '@jm/shared';
 import { GroupTitle } from '../components/GroupTitle';
 import { Confirm, Modal } from '../components/Modal';
 import { Select } from '../components/Select';
 import { titleCase, TopBar } from '../components/Shell';
 import { ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
-import { useErrorText } from '../lib/auth';
+import { useErrorText, useMe } from '../lib/auth';
 import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 import { useDispatchers } from './AdminUsers';
@@ -45,6 +57,7 @@ function AddDriverForm({
     eq: 'V',
     truck_id: '',
     dispatcher_id: '',
+    notes: '',
   });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +82,12 @@ function AddDriverForm({
         if (cur && cur.dispatcher_id !== f.dispatcher_id)
           await api('PATCH', `/ref/trucks/${truckId}`, { dispatcher_id: f.dispatcher_id });
       }
-      await api('POST', '/ref/drivers', { name: f.name, phone: f.phone, truck_id: truckId });
+      await api('POST', '/ref/drivers', {
+        name: f.name,
+        phone: f.phone,
+        notes: f.notes.trim(),
+        truck_id: truckId,
+      });
       toast({ title: 'Driver added', tone: 'ok' });
       onDone();
     } catch (x) {
@@ -105,6 +123,16 @@ function AddDriverForm({
           />
         </label>
       </div>
+      <label>
+        <span className="label">Additional information</span>
+        <textarea
+          className="input min-h-[60px] py-2"
+          maxLength={300}
+          placeholder="CDL, home city, languages, team or solo since…"
+          value={f.notes}
+          onChange={(e) => setF({ ...f, notes: e.target.value })}
+        />
+      </label>
       <fieldset className="flex gap-4 text-[13px]">
         <legend className="label">Truck</legend>
         <label className="flex items-center gap-2">
@@ -182,10 +210,445 @@ function AddDriverForm({
   );
 }
 
+/** Name, phone and notes of a driver: the same fields when editing and when adding one. */
+function DriverFields({
+  value,
+  onChange,
+}: {
+  value: { name: string; phone: string; notes: string };
+  onChange: (v: { name: string; phone: string; notes: string }) => void;
+}) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <label>
+          <span className="label">Driver name</span>
+          <input
+            className="input"
+            required
+            value={value.name}
+            onChange={(e) => onChange({ ...value, name: e.target.value })}
+          />
+        </label>
+        <label>
+          <span className="label">Phone</span>
+          <input
+            className="input"
+            inputMode="tel"
+            value={value.phone}
+            onChange={(e) => onChange({ ...value, phone: e.target.value })}
+          />
+        </label>
+      </div>
+      <label>
+        <span className="label">Additional information</span>
+        <textarea
+          className="input min-h-[60px] py-2"
+          maxLength={300}
+          placeholder="CDL, home city, languages, team or solo since…"
+          value={value.notes}
+          onChange={(e) => onChange({ ...value, notes: e.target.value })}
+        />
+      </label>
+    </>
+  );
+}
+
+/**
+ * The second driver of a team: a new driver, or one who has no truck now (back from solo).
+ */
+function AddTeamDriver({
+  truck,
+  free,
+  onAdded,
+  onCancel,
+}: {
+  truck: Truck;
+  free: Driver[];
+  onAdded: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const formatError = useErrorText();
+  const [mode, setMode] = useState<'new' | 'free'>(free.length > 0 ? 'free' : 'new');
+  const [f, setF] = useState({ name: '', phone: '', notes: '' });
+  const [pick, setPick] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setErr(null);
+    if (mode === 'new' && !f.name.trim()) return setErr('Type the driver name.');
+    if (mode === 'free' && !pick) return setErr('Choose the driver.');
+    setBusy(true);
+    try {
+      if (mode === 'new') {
+        await api('POST', '/ref/drivers', {
+          name: f.name.trim(),
+          phone: f.phone.trim(),
+          notes: f.notes.trim(),
+          truck_id: truck.truck_id,
+        });
+        onAdded(f.name.trim());
+      } else {
+        await api('PATCH', `/ref/drivers/${pick}`, { truck_id: truck.truck_id });
+        onAdded(free.find((d) => d.driver_id === pick)?.name ?? 'Driver');
+      }
+    } catch (x) {
+      setErr(formatError(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 rounded-[12px] bg-[var(--chip)] p-3" data-testid="add-team">
+      <div className="font-medium">Add a driver to unit {truck.unit}</div>
+      {free.length > 0 && (
+        <fieldset className="flex gap-4 text-[13px]">
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={mode === 'free'} onChange={() => setMode('free')} />
+            Driver without a truck
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={mode === 'new'} onChange={() => setMode('new')} />
+            New driver
+          </label>
+        </fieldset>
+      )}
+      {mode === 'new' ? (
+        <DriverFields value={f} onChange={setF} />
+      ) : (
+        <Select
+          label="Driver without a truck"
+          value={pick}
+          onChange={setPick}
+          placeholder="Choose…"
+          className="w-full"
+          options={free.map((d) => ({
+            value: d.driver_id,
+            label: d.name,
+            hint: formatPhone(d.phone),
+          }))}
+        />
+      )}
+      {err && (
+        <span className="text-[12px] text-danger" role="alert">
+          {err}
+        </span>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={add}>
+          Add to team
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Edit a driver. Everyone who may: name, phone, notes. Admin and CEO also: the truck, the team on
+ * the unit (add a second driver, take one off so the other drives solo) and leaving the group.
+ */
+function EditDriverForm({
+  driver,
+  groupLabel,
+  manage,
+  trucks,
+  drivers,
+  onDone,
+  onChanged,
+}: {
+  driver: Driver;
+  groupLabel: string | null;
+  manage: boolean;
+  trucks: Truck[];
+  /** All drivers (fresh after every change), to show the team and the drivers without a truck. */
+  drivers: Driver[];
+  onDone: () => void;
+  /** A team change was saved: reload, keep the dialog open. */
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const formatError = useErrorText();
+  const [f, setF] = useState({
+    name: driver.name,
+    phone: formatPhone(driver.phone),
+    notes: driver.notes ?? '',
+  });
+  const [truckId, setTruckId] = useState(driver.truck_id ?? '');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [addingMate, setAddingMate] = useState(false);
+  const truck = trucks.find((t) => t.truck_id === driver.truck_id) ?? null;
+  const mates = truck
+    ? drivers.filter(
+        (d) => d.active && d.truck_id === truck.truck_id && d.driver_id !== driver.driver_id,
+      )
+    : [];
+  const free = drivers.filter((d) => d.active && !d.truck_id && d.driver_id !== driver.driver_id);
+
+  const patch = async (id: string, body: Record<string, unknown>) => {
+    setErr(null);
+    setBusy(true);
+    try {
+      await api('PATCH', `/ref/drivers/${id}`, body);
+      return true;
+    } catch (x) {
+      setErr(formatError(x));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!f.name.trim()) return setErr('Type the driver name.');
+    const moved = manage && truckId !== (driver.truck_id ?? '');
+    const body = {
+      name: f.name.trim(),
+      phone: f.phone.trim(),
+      notes: f.notes.trim(),
+      ...(moved ? { truck_id: truckId || null } : {}),
+    };
+    if (await patch(driver.driver_id, body)) {
+      toast({ title: 'Driver saved', tone: 'ok' });
+      onDone();
+    }
+  };
+  const leave = async () => {
+    if (await patch(driver.driver_id, { truck_id: null })) {
+      toast({
+        title:
+          mates.length > 0
+            ? `${driver.name} left the team`
+            : `Removed from ${titleCase(groupLabel ?? 'the truck')}`,
+        description:
+          mates.length > 0 ? `${mates.map((m) => m.name).join(', ')} drives solo now.` : undefined,
+        tone: 'ok',
+      });
+      onDone();
+    }
+  };
+  const dropMate = async (m: Driver) => {
+    if (await patch(m.driver_id, { truck_id: null })) {
+      toast({
+        title: `${m.name} left the team`,
+        description: `${driver.name} drives solo now. ${m.name} is in "Drivers without a truck".`,
+        tone: 'ok',
+      });
+      onChanged();
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      {err && (
+        <div className="rounded-[10px] bg-danger-soft px-3 py-2 text-danger" role="alert">
+          {err}
+        </div>
+      )}
+      <DriverFields value={f} onChange={setF} />
+      {manage && (
+        <label>
+          <span className="label">Truck</span>
+          <Select
+            label={`Truck of ${driver.name}`}
+            value={truckId}
+            onChange={setTruckId}
+            className="w-full"
+            options={[
+              { value: '', label: 'No truck' },
+              ...trucks
+                .filter((t) => t.active)
+                .map((t) => ({ value: t.truck_id, label: `Unit ${t.unit}`, hint: t.truck_id })),
+            ]}
+          />
+          <span className="mt-1 block text-[11px] text-muted">
+            The driver joins the group of the truck they are on.
+          </span>
+        </label>
+      )}
+      <button className="btn btn-primary justify-center" type="submit" disabled={busy}>
+        Save
+      </button>
+
+      {manage && truck && (
+        <section
+          className="flex flex-col gap-2 border-t border-line pt-3"
+          aria-label={`Drivers of unit ${truck.unit}`}
+          data-testid="team"
+        >
+          <div className="flex items-center gap-2">
+            <span className="font-medium">Unit {truck.unit}</span>
+            <span
+              className="rounded-full bg-[var(--chip)] px-2 py-0.5 text-[11px] font-medium"
+              data-testid="team-kind"
+            >
+              {mates.length > 0 ? 'Team' : 'Solo'}
+            </span>
+          </div>
+          <ul className="flex flex-col gap-1.5 text-[13px]">
+            <li className="flex items-center justify-between gap-2">
+              <span>
+                <b>{driver.name}</b> <span className="text-muted">(this driver)</span>
+              </span>
+            </li>
+            {mates.map((m) => (
+              <li key={m.driver_id} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate">
+                  {m.name}
+                  {m.phone && <span className="mono text-muted"> · {formatPhone(m.phone)}</span>}
+                  {m.notes && (
+                    <span className="block truncate text-[11px] text-muted">{m.notes}</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm shrink-0"
+                  disabled={busy}
+                  onClick={() => void dropMate(m)}
+                >
+                  Remove from team
+                </button>
+              </li>
+            ))}
+          </ul>
+          {addingMate ? (
+            <AddTeamDriver
+              truck={truck}
+              free={free}
+              onCancel={() => setAddingMate(false)}
+              onAdded={(name) => {
+                setAddingMate(false);
+                toast({
+                  title: `${name} added to unit ${truck.unit}`,
+                  description: 'They drive as a team now.',
+                  tone: 'ok',
+                });
+                onChanged();
+              }}
+            />
+          ) : (
+            <button type="button" className="btn self-start" onClick={() => setAddingMate(true)}>
+              <UserPlus size={14} /> Add driver (team)
+            </button>
+          )}
+          <div className="flex items-center justify-between gap-3 pt-1 text-[12px] text-muted">
+            <span>
+              {mates.length > 0
+                ? `Leaving the team? The other driver keeps unit ${truck.unit} and drives solo.`
+                : `Not working${groupLabel ? ` for ${titleCase(groupLabel)}` : ''} any more? The truck stays in its group.`}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm shrink-0"
+              disabled={busy}
+              onClick={() => void leave()}
+            >
+              {mates.length > 0
+                ? 'Leave the team'
+                : `Remove from ${groupLabel ? titleCase(groupLabel) : 'truck'}`}
+            </button>
+          </div>
+        </section>
+      )}
+    </form>
+  );
+}
+
+const WEEKDAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/**
+ * Move a truck (and its drivers) to another group, from a day of this week. Gross of the days
+ * before stays with the old group; from that day the new group enters it.
+ */
+function MoveTruckForm({
+  truck,
+  from,
+  to,
+  onCancel,
+  onMove,
+}: {
+  truck: Truck;
+  from: string | null;
+  to: string | null;
+  onCancel: () => void;
+  onMove: (day: string) => Promise<void>;
+}) {
+  const formatError = useErrorText();
+  const today = businessDay();
+  const monday = mondayOf(today);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((d) => d <= today);
+  const [day, setDay] = useState(today);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fromName = from ? titleCase(from) : 'No dispatcher';
+  const toName = to ? titleCase(to) : 'No dispatcher';
+  const first = days.indexOf(day);
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setErr(null);
+        setBusy(true);
+        onMove(day)
+          .catch((x) => setErr(formatError(x)))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {err && (
+        <div className="rounded-[10px] bg-danger-soft px-3 py-2 text-danger" role="alert">
+          {err}
+        </div>
+      )}
+      <p className="text-text-2">
+        From <b>{fromName}</b> to <b>{toName}</b>. Which day does the driver start working for{' '}
+        {toName}?
+      </p>
+      <label>
+        <span className="label">First day with {toName}</span>
+        <Select
+          label="First day with the new dispatcher"
+          value={day}
+          onChange={setDay}
+          className="w-full"
+          options={days.map((d, i) => ({
+            value: d,
+            label: `${WEEKDAY[i]} ${formatDayUS(d)}${d === today ? ' (today)' : ''}`,
+          }))}
+        />
+      </label>
+      <p className="rounded-[10px] bg-[var(--chip)] px-3 py-2 text-[12px] text-text-2">
+        Gross this week:{' '}
+        {first > 0 ? (
+          <>
+            <b>{WEEKDAY.slice(0, first).join(', ')}</b> stay with {fromName};{' '}
+          </>
+        ) : null}
+        <b>{WEEKDAY.slice(first, 7).join(', ')}</b> go to {toName}.
+        {first > 0 && ` ${fromName} can still enter its days; the rest shows N/A there.`}
+      </p>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          Move unit {truck.unit}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function FleetPage() {
   const formatError = useErrorText();
   const qc = useQueryClient();
   const toast = useToast();
+  const me = useMe();
+  // Admin and CEO manage everything here; dispatchers and updaters fix their own drivers.
+  const manage = can(me.user.role, 'ref.manage');
   const disp = useDispatchers();
   const { board } = useLive();
   const trucks = useRef<Truck>('trucks');
@@ -198,6 +661,9 @@ export function FleetPage() {
     id: string;
     name: string;
   } | null>(null);
+  const [editing, setEditing] = useState<Driver | null>(null);
+  const [deleting, setDeleting] = useState<Driver | null>(null);
+  const [moving, setMoving] = useState<{ truck: Truck; to: string | null } | null>(null);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['ref'] });
@@ -210,6 +676,15 @@ export function FleetPage() {
       refresh();
     } catch (e) {
       toast({ title: 'Not saved', description: formatError(e), tone: 'error' });
+    }
+  };
+  const remove = async (d: Driver) => {
+    try {
+      await api('DELETE', `/ref/drivers/${d.driver_id}`);
+      toast({ title: `${d.name} deleted`, tone: 'ok' });
+      refresh();
+    } catch (e) {
+      toast({ title: 'Not deleted', description: formatError(e), tone: 'error' });
     }
   };
 
@@ -265,27 +740,71 @@ export function FleetPage() {
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <label className="flex items-center gap-2 text-[12px] text-text-2">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          Show archived
-        </label>
-        <button className="btn btn-primary ml-auto" onClick={() => setAdding(true)}>
-          <UserPlus size={14} /> Add driver
-        </button>
+        {manage ? (
+          <>
+            <label className="flex items-center gap-2 text-[12px] text-text-2">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+              />
+              Show archived
+            </label>
+            <button className="btn btn-primary ml-auto" onClick={() => setAdding(true)}>
+              <UserPlus size={14} /> Add driver
+            </button>
+          </>
+        ) : (
+          <span className="text-[12px] text-muted">
+            Your groups only. To move or remove a driver, ask the CEO or an admin.
+          </span>
+        )}
       </div>
       <div
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-3 pb-4 pt-3 sm:px-6 sm:pb-6"
         data-testid="fleet"
       >
-        {unassigned.length > 0 && (
-          <div className="panel p-3 text-[13px]">
-            <b>Drivers without a truck:</b> {unassigned.map((d) => d.name).join(', ')}. Choose a
-            truck for them below.
-          </div>
+        {manage && unassigned.length > 0 && (
+          <section className="panel p-3 text-[13px]" aria-label="Drivers without a truck">
+            <div className="mb-2">
+              <b>Drivers without a truck</b>{' '}
+              <span className="text-muted">
+                (left a team or a group). Edit → Truck gives them a unit; on a unit of their own
+                they drive solo.
+              </span>
+            </div>
+            <ul className="flex flex-col gap-1">
+              {unassigned.map((d) => (
+                <li key={d.driver_id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="font-medium">{d.name}</span>
+                    {d.phone && <span className="mono text-muted"> · {formatPhone(d.phone)}</span>}
+                    {d.notes && <span className="text-muted"> · {d.notes}</span>}
+                  </span>
+                  <button
+                    className="btn btn-sm"
+                    aria-label={`Edit ${d.name}`}
+                    onClick={() => setEditing(d)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => setArchive({ kind: 'drivers', id: d.driver_id, name: d.name })}
+                  >
+                    Archive
+                  </button>
+                  <button
+                    className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
+                    aria-label={`Delete ${d.name}`}
+                    onClick={() => setDeleting(d)}
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {groups.map((g) => {
           const list = visible.filter((t) => (t.dispatcher_id ?? null) === g.id);
@@ -310,7 +829,7 @@ export function FleetPage() {
                     <th className="w-[150px]">Phone Number</th>
                     <th className="w-[190px]">Dispatcher</th>
                     <th className="w-[1%]" aria-label="Driver actions" />
-                    <th className="w-[1%]" aria-label="Truck actions" />
+                    {manage && <th className="w-[1%]" aria-label="Truck actions" />}
                   </tr>
                 </thead>
                 <tbody>
@@ -327,6 +846,11 @@ export function FleetPage() {
                         <td className="align-top font-medium">
                           {ds.length === 0 && (
                             <span className="font-normal text-muted">No driver</span>
+                          )}
+                          {ds.filter((d) => d.active).length > 1 && (
+                            <span className="mr-1.5 rounded-full bg-[var(--chip)] px-2 py-0.5 text-[11px] font-medium">
+                              Team
+                            </span>
                           )}
                           {ds.map((d, i) => (
                             <Fragment key={d.driver_id}>
@@ -345,23 +869,28 @@ export function FleetPage() {
                           {formatPhone(ds.find((d) => d.phone)?.phone ?? '')}
                         </td>
                         <td className="align-top">
-                          <Select
-                            label={`Dispatcher of unit ${t.unit}`}
-                            size="sm"
-                            value={t.dispatcher_id ?? ''}
-                            disabled={!t.active}
-                            onChange={(v) =>
-                              void patch('trucks', t.truck_id, { dispatcher_id: v || null })
-                            }
-                            className="w-full"
-                            options={[
-                              { value: '', label: 'No dispatcher' },
-                              ...dispatchers.map((d) => ({
-                                value: d.dispatcher_id,
-                                label: titleCase(d.label),
-                              })),
-                            ]}
-                          />
+                          {!manage ? (
+                            <span>{titleCase(g.label)}</span>
+                          ) : (
+                            <Select
+                              label={`Dispatcher of unit ${t.unit}`}
+                              size="sm"
+                              value={t.dispatcher_id ?? ''}
+                              disabled={!t.active}
+                              onChange={(v) => {
+                                if ((v || null) !== (t.dispatcher_id ?? null))
+                                  setMoving({ truck: t, to: v || null });
+                              }}
+                              className="w-full"
+                              options={[
+                                { value: '', label: 'No dispatcher' },
+                                ...dispatchers.map((d) => ({
+                                  value: d.dispatcher_id,
+                                  label: titleCase(d.label),
+                                })),
+                              ]}
+                            />
+                          )}
                         </td>
                         <td className="align-top">
                           {ds.map((d) => (
@@ -378,68 +907,72 @@ export function FleetPage() {
                                   {d.name}
                                 </span>
                               )}
-                              <span>
-                                <Select
-                                  label={`Move ${d.name} to truck`}
-                                  size="sm"
-                                  value={d.truck_id ?? ''}
-                                  onChange={(v) =>
-                                    void patch('drivers', d.driver_id, { truck_id: v || null })
-                                  }
-                                  className="w-[120px]"
-                                  options={[
-                                    { value: '', label: 'No truck' },
-                                    ...allTrucks
-                                      .filter((x) => x.active)
-                                      .map((x) => ({ value: x.truck_id, label: `Unit ${x.unit}` })),
-                                  ]}
-                                />
-                              </span>
-                              {d.active ? (
+                              {d.active && (
                                 <button
                                   className="btn btn-sm"
-                                  onClick={() =>
-                                    setArchive({ kind: 'drivers', id: d.driver_id, name: d.name })
-                                  }
+                                  aria-label={`Edit ${d.name}`}
+                                  onClick={() => setEditing(d)}
                                 >
-                                  Archive
+                                  Edit
                                 </button>
-                              ) : (
+                              )}
+                              {manage &&
+                                (d.active ? (
+                                  <button
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      setArchive({ kind: 'drivers', id: d.driver_id, name: d.name })
+                                    }
+                                  >
+                                    Archive
+                                  </button>
+                                ) : (
+                                  <button
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      void patch('drivers', d.driver_id, { active: true })
+                                    }
+                                  >
+                                    Restore
+                                  </button>
+                                ))}
+                              {manage && (
                                 <button
-                                  className="btn btn-sm"
-                                  onClick={() =>
-                                    void patch('drivers', d.driver_id, { active: true })
-                                  }
+                                  className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
+                                  aria-label={`Delete ${d.name}`}
+                                  onClick={() => setDeleting(d)}
                                 >
-                                  Restore
+                                  Delete
                                 </button>
                               )}
                             </div>
                           ))}
                         </td>
-                        <td className="whitespace-nowrap align-top text-right">
-                          {t.active ? (
-                            <button
-                              className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
-                              onClick={() =>
-                                setArchive({
-                                  kind: 'trucks',
-                                  id: t.truck_id,
-                                  name: `unit ${t.unit}`,
-                                })
-                              }
-                            >
-                              Archive truck
-                            </button>
-                          ) : (
-                            <button
-                              className="btn btn-sm"
-                              onClick={() => void patch('trucks', t.truck_id, { active: true })}
-                            >
-                              <Plus size={12} /> Restore
-                            </button>
-                          )}
-                        </td>
+                        {manage && (
+                          <td className="whitespace-nowrap align-top text-right">
+                            {t.active ? (
+                              <button
+                                className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
+                                onClick={() =>
+                                  setArchive({
+                                    kind: 'trucks',
+                                    id: t.truck_id,
+                                    name: `unit ${t.unit}`,
+                                  })
+                                }
+                              >
+                                Archive truck
+                              </button>
+                            ) : (
+                              <button
+                                className="btn btn-sm"
+                                onClick={() => void patch('trucks', t.truck_id, { active: true })}
+                              >
+                                <Plus size={12} /> Restore
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -459,6 +992,69 @@ export function FleetPage() {
           }}
         />
       </Modal>
+      <Modal
+        open={editing !== null}
+        onOpenChange={(o) => !o && setEditing(null)}
+        title={`Edit ${editing?.name ?? 'driver'}`}
+        wide
+      >
+        {editing && (
+          <EditDriverForm
+            driver={editing}
+            manage={manage}
+            trucks={allTrucks}
+            drivers={allDrivers}
+            onChanged={refresh}
+            groupLabel={(() => {
+              const t = allTrucks.find((x) => x.truck_id === editing.truck_id);
+              return dispatchers.find((x) => x.dispatcher_id === t?.dispatcher_id)?.label ?? null;
+            })()}
+            onDone={() => {
+              setEditing(null);
+              refresh();
+            }}
+          />
+        )}
+      </Modal>
+      <Modal
+        open={moving !== null}
+        onOpenChange={(o) => !o && setMoving(null)}
+        title={moving ? `Move unit ${moving.truck.unit}` : 'Move truck'}
+      >
+        {moving && (
+          <MoveTruckForm
+            truck={moving.truck}
+            from={
+              dispatchers.find((d) => d.dispatcher_id === moving.truck.dispatcher_id)?.label ?? null
+            }
+            to={dispatchers.find((d) => d.dispatcher_id === moving.to)?.label ?? null}
+            onCancel={() => setMoving(null)}
+            onMove={async (day) => {
+              await api('PATCH', `/ref/trucks/${moving.truck.truck_id}`, {
+                dispatcher_id: moving.to,
+                effective_day: day,
+              });
+              toast({ title: `Unit ${moving.truck.unit} moved`, tone: 'ok' });
+              setMoving(null);
+              refresh();
+              void qc.invalidateQueries({ queryKey: ['gross'] });
+            }}
+          />
+        )}
+      </Modal>
+      <Confirm
+        open={deleting !== null}
+        title={`Delete ${deleting?.name ?? ''}?`}
+        action="Delete"
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) void remove(deleting);
+          setDeleting(null);
+        }}
+      >
+        The driver is removed for good and cannot be restored. Gross history keeps their name. To
+        hide a driver only for a while, use Archive.
+      </Confirm>
       <Confirm
         open={archive !== null}
         title={`Archive ${archive?.name ?? ''}?`}

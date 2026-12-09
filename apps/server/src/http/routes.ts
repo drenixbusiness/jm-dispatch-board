@@ -6,6 +6,7 @@ import {
   addDays,
   businessDay,
   can,
+  canEditDriver,
   canSeeGross,
   changePasswordSchema,
   computeCounters,
@@ -13,11 +14,16 @@ import {
   dispatcherCreateSchema,
   dispatcherPatchSchema,
   driverCreateSchema,
+  driverOwnPatchSchema,
   driverPatchSchema,
   grossHistoryQuerySchema,
   grossStats,
   grossPutSchema,
+  isAdmin,
   isoDay,
+  saveCreateSchema,
+  saveImportSchema,
+  savePatchSchema,
   isValidDay,
   loadNumbers,
   loginSchema,
@@ -33,6 +39,7 @@ import {
   truckPatchSchema,
   type Action,
   type BoardResponse,
+  planReach,
   type MeResponse,
   type MetricsResponse,
   type TruckRow,
@@ -241,6 +248,12 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     // and a dispatcher only for own group).
     const visible = (e: { type: string; data: unknown }) => {
       if (e.type === 'alert') return can(viewer.role, 'admin.details');
+      if (e.type === 'save.updated') {
+        const g = (e.data as { dispatcher_id?: string } | null)?.dispatcher_id ?? null;
+        return (
+          can(viewer.role, 'save.view') && (isAdmin(viewer.role) || viewer.dispatcher_id === g)
+        );
+      }
       if (e.type !== 'gross.updated') return true;
       const truckId = (e.data as { row?: { truck_id?: string } } | null)?.row?.truck_id;
       return !!truckId && canSeeGross(viewer, state.grossGroupOf(truckId));
@@ -300,10 +313,24 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     const monday = mondayOf(week && isValidDay(week) ? week : businessDay());
     const wk = ctx.daily.grossWeek(monday, service.grossRange(monday, addDays(monday, 6)));
     if (u.role !== 'dispatch') return reply.send(wk);
-    // A dispatcher sees only own group: its trucks, their entries and totals.
-    const trucks = wk.trucks.filter((t) => canSeeGross(u, t.dispatcher_id));
-    const ids = new Set(trucks.map((t) => t.truck_id));
-    const entries = wk.entries.filter((e) => ids.has(e.truck_id));
+    // A dispatcher sees only own group: its trucks, their entries and totals. Of a truck moved
+    // this week, only the days that were the dispatcher's own.
+    // The other group's Gross of a moved truck is not shown: Plan reach counts own days only.
+    const trucks = wk.trucks
+      .filter((t) => canSeeGross(u, t.dispatcher_id))
+      .map((t) =>
+        t.others_total
+          ? { ...t, others_total: 0, plan_reach: planReach(t.total, wk.plan_reach) }
+          : t,
+      );
+    const ownDays = new Set(
+      trucks.flatMap((t) =>
+        wk.days
+          .filter((_, i) => t.days_owner[i] === t.dispatcher_id)
+          .map((d) => `${d}|${t.truck_id}`),
+      ),
+    );
+    const entries = wk.entries.filter((e) => ownDays.has(`${e.work_day}|${e.truck_id}`));
     return reply.send({
       ...wk,
       groups: wk.groups.filter((g) => canSeeGross(u, g.dispatcher_id)),
@@ -311,6 +338,41 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       entries,
       stats: grossStats(entries),
     });
+  });
+
+  // ---------------- Save board (a dispatcher: own group; admin and CEO: every group)
+  app.get('/api/save', async (req, reply) => {
+    const u = need(req, 'save.view');
+    return reply.send(ctx.save.view(u));
+  });
+
+  app.post('/api/save', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'save.edit');
+    return reply.status(201).send(ctx.save.create(u, saveCreateSchema.parse(req.body)));
+  });
+
+  // Admin and CEO: bring the dispatch team's old Save Board in (dry_run: only a report).
+  app.post(
+    '/api/save/import',
+    { config: mutLimit, bodyLimit: 4 * 1024 * 1024 },
+    async (req, reply) => {
+      const u = need(req, 'ref.manage');
+      const b = saveImportSchema.parse(req.body);
+      return reply.send(await ctx.save.importOld(u, b, b.dry_run));
+    },
+  );
+
+  app.patch('/api/save/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'save.edit');
+    const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
+    return reply.send(ctx.save.patch(u, id, savePatchSchema.parse(req.body)));
+  });
+
+  app.delete('/api/save/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'save.edit');
+    const { id } = z.object({ id: z.string().max(20) }).parse(req.params);
+    ctx.save.remove(u, id);
+    return reply.status(204).send();
   });
 
   app.put('/api/gross/:day/:truckId', { config: mutLimit }, async (req, reply) => {
@@ -446,11 +508,28 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   // ------------------------------------------------------------- reference data
   const kinds = z.enum(['trucks', 'drivers', 'dispatchers', 'shifts', 'statuses', 'settings']);
+  /** Group of the truck a driver is on (null: no truck or a truck with no group). */
+  const driverGroup = (truckId: string | null): string | null =>
+    (truckId && state.ref.trucks.find((t) => t.truck_id === truckId)?.dispatcher_id) || null;
+
   app.get('/api/ref/:kind', async (req, reply) => {
     const { kind } = z.object({ kind: kinds }).parse(req.params);
+    const r = state.ref;
+    // Dispatchers and updaters see the trucks and drivers of their own groups only.
+    if (
+      (kind === 'trucks' || kind === 'drivers') &&
+      !can(req.user?.role ?? 'update', 'ref.manage')
+    ) {
+      const u = need(req, 'drivers.edit');
+      const mine = (g: string | null) => canEditDriver({ ...u, read_only: false }, g);
+      const items =
+        kind === 'trucks'
+          ? r.trucks.filter((t) => t.active && mine(t.dispatcher_id))
+          : r.drivers.filter((d) => d.active && mine(driverGroup(d.truck_id)));
+      return reply.send({ items });
+    }
     // Dispatchers, shifts and statuses are needed by every board user (headers, dropdown).
     if (!['dispatchers', 'shifts', 'statuses'].includes(kind)) need(req, 'ref.manage');
-    const r = state.ref;
     const data =
       kind === 'settings'
         ? [...r.settings.entries()].map(([setting_key, setting_value]) => ({
@@ -484,12 +563,23 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
   });
 
   app.patch('/api/ref/:kind/:id', { config: mutLimit }, async (req, reply) => {
-    const u = need(req, 'ref.manage');
     const { kind, id } = z.object({ kind: kinds, id: z.string().max(40) }).parse(req.params);
+    // A dispatcher or updater may fix the name and phone of a driver in their own groups.
+    if (kind === 'drivers' && !can(req.user?.role ?? 'update', 'ref.manage')) {
+      const me = need(req, 'drivers.edit');
+      const cur = state.ref.drivers.find((d) => d.driver_id === id && d.active);
+      if (!cur) throw new AppError('VAL-004');
+      if (me.read_only) throw new AppError('PERM-004');
+      if (!canEditDriver(me, driverGroup(cur.truck_id))) throw new AppError('PERM-002');
+      const item = await admin.patchDriver(me, id, driverOwnPatchSchema.parse(req.body));
+      return reply.send({ item });
+    }
+    const u = need(req, 'ref.manage');
     let item: unknown;
-    if (kind === 'trucks')
+    if (kind === 'trucks') {
       item = await admin.patchTruck(u, id, truckPatchRefSchema.parse(req.body));
-    else if (kind === 'drivers')
+      ctx.daily.grossDirty = true; // a move can split the truck's Gross week between groups
+    } else if (kind === 'drivers')
       item = await admin.patchDriver(u, id, driverPatchSchema.parse(req.body));
     else if (kind === 'dispatchers')
       item = await admin.patchDispatcher(u, id, dispatcherPatchSchema.parse(req.body));
@@ -506,6 +596,14 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
       item = { setting_key: id, setting_value: b.setting_value };
     }
     return reply.send({ item });
+  });
+
+  // Admin and CEO delete a driver for good (Archive keeps them). Gross history keeps the name.
+  app.delete('/api/ref/drivers/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'ref.manage');
+    const { id } = z.object({ id: z.string().max(40) }).parse(req.params);
+    await admin.deleteDriver(u, id);
+    return reply.status(204).send();
   });
 
   // ------------------------------------------------------------- admin

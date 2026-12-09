@@ -135,14 +135,50 @@ export const truckPatchRefSchema = z
     dispatcher_id: z.string().max(20).nullable().optional(),
     sort_order: z.number().int().min(0).max(100000).optional(),
     active: z.boolean().optional(),
+    /** With dispatcher_id: the first day the truck works for the new group (this week). */
+    effective_day: isoDay.optional(),
   })
   .strict();
+
+const rate = z.number().min(0).max(1_000_000);
+
+/** A Save board row. dispatcher_id: admin/CEO choose the group; a dispatcher's is their own. */
+export const saveCreateSchema = z
+  .object({
+    load_id: z.string().trim().min(1).max(40),
+    driver: z.string().trim().min(1).max(80),
+    day: isoDay,
+    booked_rate: rate,
+    driver_rate: rate,
+    note: z.string().max(300).default(''),
+    dispatcher_id: z.string().max(20).optional(),
+  })
+  .strict();
+
+export const savePatchSchema = saveCreateSchema.partial().strict();
+
+/**
+ * Bring the old Save Board in: its link (shared with the service account) or its "Save Board"
+ * tab downloaded as CSV. dry_run only reports.
+ */
+export const saveImportSchema = z
+  .object({
+    spreadsheet: z.string().trim().min(10).max(400).optional(),
+    csv: z.string().min(1).max(3_000_000).optional(),
+    dry_run: z.boolean().default(true),
+  })
+  .strict()
+  .refine((b) => !!b.spreadsheet !== !!b.csv, {
+    message: 'Give the link of the old board or its CSV file.',
+    path: ['spreadsheet'],
+  });
 
 export const driverCreateSchema = z
   .object({
     name: z.string().min(1).max(80),
     phone: z.string().max(40).default(''),
     truck_id: z.string().max(20).nullable(),
+    notes: z.string().max(300).default(''),
   })
   .strict();
 
@@ -152,14 +188,20 @@ export const driverPatchSchema = z
     phone: z.string().max(40).optional(),
     truck_id: z.string().max(20).nullable().optional(),
     active: z.boolean().optional(),
+    notes: z.string().max(300).optional(),
   })
+  .strict();
+
+/** What a dispatcher or updater may change on their own drivers. */
+export const driverOwnPatchSchema = driverPatchSchema
+  .pick({ name: true, phone: true, notes: true })
   .strict();
 
 export const dispatcherCreateSchema = z
   .object({
     name: z.string().min(1).max(40),
     label: z.string().max(40).default(''),
-    sort_order: z.number().int().min(1).max(99),
+    sort_order: z.number().int().min(1).max(99).optional(),
     shift_id: z.string().max(20).nullable().default(null),
   })
   .strict();

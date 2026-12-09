@@ -5,13 +5,14 @@
 import { addDays, businessDay } from '@jm/shared';
 import type { DB } from './db.js';
 import { Alerts } from './core/alerts.js';
-import { AdminService } from './core/admin.js';
+import { AdminService, loadTruckMoves } from './core/admin.js';
 import { EventBus } from './core/bus.js';
 import type { OpsLog } from './core/opslog.js';
 import { BoardService } from './core/service.js';
 import { BoardState } from './core/state.js';
 import { instrumentSheets, Metrics } from './core/metrics.js';
 import { Insights } from './core/insights.js';
+import { SaveBoard } from './core/saveboard.js';
 import { Lockout } from './auth/lockout.js';
 import { Sessions } from './auth/sessions.js';
 import type { AppContext, HttpConfig } from './http/context.js';
@@ -38,6 +39,7 @@ export function createContext(o: BootOptions): AppContext {
   const metrics = new Metrics();
   const client = instrumentSheets(o.client, metrics);
   const state = new BoardState();
+  state.moves = loadTruckMoves(o.db);
   const bus = new EventBus(1000);
   const alerts = new Alerts(o.db, bus);
   const budget = new WriteBudget(30, 60_000, () => now().getTime());
@@ -81,6 +83,13 @@ export function createContext(o: BootOptions): AppContext {
     daily,
     metrics,
     insights: new Insights(o.db, state, now),
+    save: new SaveBoard({
+      db: o.db,
+      engine,
+      now,
+      timeoutMs: o.timeoutMs ?? 30_000,
+      serviceEmail: o.emails.service,
+    }),
     now,
     startedAt: Date.now(),
     shuttingDown: false,
@@ -126,6 +135,7 @@ export function startBackground(ctx: AppContext): () => void {
     await daily.renderGrossIfDirty((a, b) => ctx.service.grossRange(a, b));
     await daily.archiveGrossWeeks((a, b) => ctx.service.grossRange(a, b));
     await daily.uploadLogs();
+    await ctx.save.syncSheet(); // Save board: each changed dispatcher tab rewritten
     engine.checkDelay();
     const s = JSON.stringify(engine.syncStatus());
     if (s !== lastSyncState) lastSyncState = s;
