@@ -241,6 +241,10 @@ Eski "JM LLC Dispatch board" jadvalidagi **Save Board** tabini yangi board'ga ko
 4. **Import N rows** tugmasini bosing. Har bir qator o'z dispetcherining guruhiga tushadi.
    30 soniya ichida yangi jadvalda har bir dispetcher uchun o'z tabi yoziladi.
 
+Agar yangi jadvalda dispetcher tablari board ulanmasdan oldin to'ldirilgan bo'lsa (masalan, eski
+qatorlar o'sha tablarga ko'chirib qo'yilgan bo'lsa), import tugmasi shart emas. Board ulangandan
+keyin birinchi sinxronda har bir dispetcherning tabidagi qatorlarni o'zi o'qib oladi. Shundan
+keyin bu qatorlar Save board sahifasida ham ko'rinadi.
 Qayta import qilsangiz, avval import qilingan qatorlar ikkinchi marta qo'shilmaydi. Faqat yangilari
 qo'shiladi.
 

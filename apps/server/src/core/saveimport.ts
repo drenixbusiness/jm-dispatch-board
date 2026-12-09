@@ -121,7 +121,15 @@ const HEAD = {
   note: 'note',
 } as const;
 
-export function parseOldBoard(values: unknown[][], groups: ImportGroup[]): ParsedOldBoard {
+/**
+ * `force`: every row belongs to this group (a dispatcher's own tab), whatever its Dispatcher
+ * cell says.
+ */
+export function parseOldBoard(
+  values: unknown[][],
+  groups: ImportGroup[],
+  force?: ImportGroup,
+): ParsedOldBoard {
   const out: ParsedOldBoard = { rows: [], skipped: [], fixed: [], blank: 0 };
   const h = values.findIndex((r) => s(r?.[0]).toLowerCase() === HEAD.load);
   if (h < 0) throw new Error('No "Load ID" header in the first column.');
@@ -182,7 +190,7 @@ export function parseOldBoard(values: unknown[][], groups: ImportGroup[]): Parse
       out.skipped.push({ row: p.row, reason: 'No booked rate and no driver’s rate.' });
       continue;
     }
-    let name = p.name;
+    let name = force ? force.label : p.name;
     if (!name) {
       const near = (byDriver.get(p.driver.toUpperCase()) ?? []).sort(
         (a, b) => Math.abs(a.row - p.row) - Math.abs(b.row - p.row),
@@ -197,7 +205,7 @@ export function parseOldBoard(values: unknown[][], groups: ImportGroup[]): Parse
         what: `Dispatcher was empty: ${name}, as on row ${near.row} of the same driver.`,
       });
     }
-    const g = matchGroup(name, groups);
+    const g = force ?? matchGroup(name, groups);
     if (!g) {
       out.skipped.push({ row: p.row, reason: `No dispatcher group "${name}" on the board.` });
       continue;
@@ -213,8 +221,10 @@ export function parseOldBoard(values: unknown[][], groups: ImportGroup[]): Parse
     } else out.fixed.push({ row: p.row, what: 'No date.' });
     const booked = p.booked ?? 0;
     const rate = p.rate ?? 0;
+    // The key does not depend on how the date was written ("1/22/26" or "01/22/2026"), so the
+    // same row read from a CSV or from a tab of the new sheet is the same row.
     const base = createHash('sha1')
-      .update([g.dispatcher_id, p.load, p.driver, p.rawDay, booked, rate, p.note].join('|'))
+      .update([g.dispatcher_id, p.load, p.driver, day || p.rawDay, booked, rate, p.note].join('|'))
       .digest('hex')
       .slice(0, 20);
     const n = (seen.get(base) ?? 0) + 1;

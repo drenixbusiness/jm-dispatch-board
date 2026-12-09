@@ -1321,6 +1321,80 @@ describe('CEO insights and admin metrics', () => {
     expect(api.fake.peek(IDS.save, `'${groupTitle(d2)}'!A2:I2`)[0]?.[0]).toBe('6RP1392');
   });
 
+  it('Save board: rows already in a dispatcher tab of the sheet come into the board first', async () => {
+    const api = await makeApi();
+    const [ceo, magnus] = await Promise.all(['ceo', 'magnus'].map((u) => api.login(u)));
+    const d1 = groupTitle(api.ctx.state.dispatcher('D1')?.label ?? '');
+    const head = [
+      'Load ID',
+      'Driver Name',
+      'Dispatcher',
+      'Date',
+      'Booked Rate',
+      "Driver's rate",
+      'Amount',
+      'Save/Add',
+      'Note',
+    ];
+    // the old board's rows, put into Magnus's tab before the board was connected
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.save,
+      requestBody: {
+        requests: [
+          { addSheet: { properties: { title: 'Sheet1' } } },
+          { addSheet: { properties: { title: d1 } } },
+        ],
+      },
+    });
+    const tab = [
+      head,
+      ['6PH3205', 'BRICENO HARRY', 'Magnus', '12/15/2025', '$1,200.00', '$1,150.00', '$50.00'],
+      ['6SR7423', 'BRICENO HARRY', 'Magnus', '01/22/2026', '$1,022.00', '$1,090.00', '-$68.00'],
+      ['', 'BRICENO HARRY', 'Magnus', '12/202025', '$600.00', '$900.00', '-$300.00'],
+    ];
+    await api.fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: IDS.save,
+      requestBody: { valueInputOption: 'RAW', data: [{ range: `'${d1}'!A1`, values: tab }] },
+    });
+    // a dispatcher adds a row in the app before the first sync: the tab's rows are kept
+    const add = await api.call('POST', '/api/save', {
+      auth: magnus,
+      body: {
+        load_id: 'NEW1',
+        driver: 'BRICENO HARRY',
+        day: '2026-11-03',
+        booked_rate: 1000,
+        driver_rate: 900,
+      },
+    });
+    expect(add.status).toBe(201);
+    await api.ctx.save.syncSheet();
+    type View = { entries: { load_id: string; amount: number }[] };
+    const mine = ((await api.call('GET', '/api/save', { auth: magnus })).body as View).entries;
+    expect(mine.map((e) => e.load_id).sort()).toEqual(['', '6PH3205', '6SR7423', 'NEW1']);
+    expect(api.fake.peek(IDS.save, `'${d1}'!A2:G6`).map((r) => [r[0] ?? '', r[6]])).toEqual([
+      ['6PH3205', 50],
+      ['6SR7423', -68],
+      ['', -300],
+      ['NEW1', 100],
+    ]);
+    // once only: the board owns the tab now
+    await api.ctx.save.syncSheet();
+    expect(api.ctx.db.prepare('SELECT COUNT(*) n FROM save_entries').get()).toEqual({ n: 4 });
+    // the same rows from the old board's CSV (dates written another way) are not added again
+    const csv = [
+      head.join(','),
+      '6PH3205,BRICENO HARRY,Magnus,12/15/2025,"$1,200.00","$1,150.00"',
+      '6SR7423,BRICENO HARRY,Magnus,1/22/26,"$1,022.00","$1,090.00"',
+      ',BRICENO HARRY,Magnus,12/202025,$600.00,$900.00',
+    ].join('\n');
+    const again = await api.call('POST', '/api/save/import', {
+      auth: ceo,
+      body: { csv, dry_run: false },
+    });
+    expect(again.body).toMatchObject({ rows: 3, imported: 0, already: 3 });
+  });
+
   it('team drivers: a second driver on a unit, back to solo; notes survive an older Drivers tab', async () => {
     const api = await makeApi();
     const ceo = await api.login('ceo');

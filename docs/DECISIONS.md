@@ -227,6 +227,12 @@ Requested by the owner after M7. These replace the brief where they differ (the 
   - Empty rows and rows with no rate are left out.
   - Each row keeps a key (`save_entries.import_key`, migration 7), so importing again adds only new rows.
   - The old board repeats some Load IDs in a group, so imported rows may share a Load ID. A row's Load ID is checked for repeats only when it is new or changed. Editing a row with no date asks for one.
+- **Rows already in a dispatcher tab come in first (2026-12-10).** The board may be connected to a Save board spreadsheet whose dispatcher tabs already hold rows, for example the old board's rows copied there before the board was connected. The first time the board writes a group's tab, it does three things first:
+  - reads that tab's rows into SQLite, with the same keys as the import, so nothing is added twice;
+  - takes the tab over;
+  - rewrites the tab with those rows first and the rows entered in the app after them.
+    This happens once per group. After that the board owns the tab, and edits made in the sheet are overwritten.
+    A tab named after a group that has rows but no Save board header stops the sync with an error, so the board never writes over it.
 
 ## Load details (2026-12-04)
 

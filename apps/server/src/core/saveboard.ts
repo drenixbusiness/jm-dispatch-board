@@ -31,7 +31,7 @@ import {
 import { makeEvent, type SyncEngine } from '../sync/engine.js';
 import { enqueue } from '../sync/outbox.js';
 import { AppError } from './service.js';
-import { parseCsv, parseOldBoard, type ParsedOldBoard } from './saveimport.js';
+import { parseCsv, parseOldBoard, type OldRow, type ParsedOldBoard } from './saveimport.js';
 
 type Actor = {
   user_id: string;
@@ -102,7 +102,7 @@ const rgb = (hex: string) => ({
 });
 
 /** Look of a new tab: header like the team's board, money and date formats, colored Save/Add. */
-function tabFormat(sheetId: number): Schema$Request[] {
+export function tabFormat(sheetId: number): Schema$Request[] {
   const col = (c: number, c2 = c + 1) => ({
     sheetId,
     startRowIndex: 1,
@@ -161,7 +161,9 @@ function tabFormat(sheetId: number): Schema$Request[] {
             textFormat: { bold: true, foregroundColor: rgb('#ffffff') },
           },
         },
-        fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,textFormat)',
+        // A request's field mask takes full paths; the API refuses the `a(b,c)` form.
+        fields:
+          'userEnteredFormat.backgroundColor,userEnteredFormat.horizontalAlignment,userEnteredFormat.textFormat',
       },
     },
     {
@@ -207,6 +209,7 @@ export class SaveBoard {
   private lastError: string | null = null;
   private lastSyncAt: string | null = null;
   private sheet1Checked = false;
+  private adoptChecked = false;
 
   constructor(private readonly d: SaveBoardDeps) {}
 
@@ -225,7 +228,8 @@ export class SaveBoard {
   private groupRows(groupId: string): Row[] {
     return this.d.db
       .prepare(
-        'SELECT * FROM save_entries WHERE dispatcher_id = ? AND deleted = 0 ORDER BY created_at, id',
+        // Rows from the old board first, in their order; then rows entered in the app.
+        'SELECT * FROM save_entries WHERE dispatcher_id = ? AND deleted = 0 ORDER BY import_key IS NULL, created_at, id',
       )
       .all(groupId) as Row[];
   }
@@ -495,38 +499,7 @@ export class SaveBoard {
       const at = this.d.now().toISOString();
       const db = this.d.db;
       db.transaction(() => {
-        let n =
-          (
-            db
-              .prepare(
-                "SELECT MAX(CAST(substr(id, 3) AS INTEGER)) n FROM save_entries WHERE id LIKE 'SV%'",
-              )
-              .get() as { n: number | null }
-          ).n ?? 0;
-        const ins = db.prepare(
-          `INSERT INTO save_entries(id, dispatcher_id, load_id, driver, day, booked_rate, driver_rate,
-             note, created_by, created_at, updated_by, updated_at, import_key)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
-        for (const r of fresh) {
-          n++;
-          ins.run(
-            `SV${String(n).padStart(6, '0')}`,
-            r.dispatcher_id,
-            r.load_id,
-            r.driver,
-            r.day,
-            r.booked_rate,
-            r.driver_rate,
-            r.note,
-            actor.username,
-            at,
-            actor.username,
-            at,
-            r.key,
-          );
-        }
-        for (const g of new Set(fresh.map((r) => r.dispatcher_id))) this.markDirty(g);
+        this.insertImported(fresh, actor.username, at);
         this.audit(actor, 'old-board', 'imported', '', `${fresh.length} rows from ${tab}`);
       })();
       this.changed(fresh.map((r) => r.dispatcher_id));
@@ -544,6 +517,114 @@ export class SaveBoard {
     };
   }
 
+  /** Rows from the old board into SQLite (inside the caller's transaction); their tabs follow. */
+  private insertImported(rows: OldRow[], by: string, at: string): void {
+    if (rows.length === 0) return;
+    const db = this.d.db;
+    let n =
+      (
+        db
+          .prepare(
+            "SELECT MAX(CAST(substr(id, 3) AS INTEGER)) n FROM save_entries WHERE id LIKE 'SV%'",
+          )
+          .get() as { n: number | null }
+      ).n ?? 0;
+    const ins = db.prepare(
+      `INSERT INTO save_entries(id, dispatcher_id, load_id, driver, day, booked_rate, driver_rate,
+         note, created_by, created_at, updated_by, updated_at, import_key)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const r of rows) {
+      n++;
+      ins.run(
+        `SV${String(n).padStart(6, '0')}`,
+        r.dispatcher_id,
+        r.load_id,
+        r.driver,
+        r.day,
+        r.booked_rate,
+        r.driver_rate,
+        r.note,
+        by,
+        at,
+        by,
+        at,
+        r.key,
+      );
+    }
+    for (const g of new Set(rows.map((r) => r.dispatcher_id))) this.markDirty(g);
+  }
+
+  /**
+   * A dispatcher's tab that is already in the Save board spreadsheet before the board first
+   * writes it (the old board's rows put there by hand) comes into SQLite first, so the board's
+   * rewrite keeps those rows and the Save board page shows them. Once per group: after that the
+   * board owns the tab. Rows already in SQLite (the same key) are not added twice.
+   */
+  private async adoptTabs(
+    spreadsheetId: string,
+    tabs: { sheetId: number; title: string }[],
+  ): Promise<void> {
+    const owned = new Set(
+      (
+        this.d.db
+          .prepare('SELECT dispatcher_id FROM save_tabs WHERE sheet_id IS NOT NULL')
+          .all() as { dispatcher_id: string }[]
+      ).map((r) => r.dispatcher_id),
+    );
+    const client = this.d.engine.client;
+    const t = this.d.timeoutMs ?? 30_000;
+    const has = this.d.db.prepare('SELECT 1 FROM save_entries WHERE import_key = ?');
+    for (const g of this.st.ref.dispatchers) {
+      if (owned.has(g.dispatcher_id)) continue;
+      const title = groupTitle(g.label);
+      const tab = tabs.find((x) => x.title === title);
+      if (!tab) continue;
+      const res = await withTimeout(
+        client.spreadsheets.values.get({
+          spreadsheetId,
+          range: `'${title.replace(/'/g, "''")}'!A1:I`,
+          valueRenderOption: 'FORMATTED_VALUE',
+        }),
+        t,
+        'save board tab rows',
+      );
+      const values = (res.data.values ?? []) as unknown[][];
+      const filled = values.some((r) => r.some((c) => String(c ?? '').trim() !== ''));
+      let rows: OldRow[] = [];
+      if (filled) {
+        try {
+          rows = parseOldBoard(values, [], { dispatcher_id: g.dispatcher_id, label: g.label }).rows;
+        } catch {
+          // Not a Save board table: stop here rather than write over it.
+          throw new Error(`The "${title}" tab has rows but no Save board header (Load ID …).`);
+        }
+      }
+      const fresh = rows.filter((r) => !has.get(r.key));
+      const at = this.d.now().toISOString();
+      this.d.db.transaction(() => {
+        this.insertImported(fresh, 'save-sheet', at);
+        this.d.db
+          .prepare(
+            `INSERT INTO save_tabs(dispatcher_id, sheet_id, title, rows_written, dirty)
+             VALUES(?, ?, ?, ?, 1)
+             ON CONFLICT(dispatcher_id) DO UPDATE SET sheet_id = excluded.sheet_id,
+               title = excluded.title, rows_written = MAX(rows_written, excluded.rows_written),
+               dirty = dirty + 1`,
+          )
+          .run(g.dispatcher_id, tab.sheetId, title, Math.max(0, values.length - 1));
+        if (fresh.length > 0)
+          this.audit(
+            { username: 'save-sheet' } as Actor,
+            g.dispatcher_id,
+            'imported',
+            '',
+            `${fresh.length} rows from the "${title}" tab`,
+          );
+      })();
+      if (fresh.length > 0) this.changed([g.dispatcher_id]);
+    }
+  }
   /** The "Save Board" tab of the old spreadsheet, read through the service account. */
   private async readOldSheet(link: string): Promise<{ tab: string; values: unknown[][] }> {
     const spreadsheetId = /\/d\/([A-Za-z0-9_-]{20,})/.exec(link)?.[1] ?? link.trim();
@@ -604,14 +685,16 @@ export class SaveBoard {
   async syncSheet(): Promise<number> {
     const spreadsheetId = this.sheetId;
     if (!spreadsheetId || this.st.degraded) return 0;
-    const dirty = this.d.db.prepare('SELECT * FROM save_tabs WHERE dirty > 0').all() as {
-      dispatcher_id: string;
-      sheet_id: number | null;
-      title: string | null;
-      rows_written: number;
-      dirty: number;
-    }[];
-    if (dirty.length === 0) return 0;
+    const dirtyTabs = () =>
+      this.d.db.prepare('SELECT * FROM save_tabs WHERE dirty > 0').all() as {
+        dispatcher_id: string;
+        sheet_id: number | null;
+        title: string | null;
+        rows_written: number;
+        dirty: number;
+      }[];
+    let dirty = dirtyTabs();
+    if (this.adoptChecked && dirty.length === 0) return 0;
     const client = this.d.engine.client;
     const t = this.d.timeoutMs ?? 30_000;
     const budget = this.d.engine.budget;
@@ -627,6 +710,11 @@ export class SaveBoard {
         title: s.properties?.title ?? '',
         rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
       }));
+      if (!this.adoptChecked) {
+        await this.adoptTabs(spreadsheetId, tabs);
+        this.adoptChecked = true;
+        dirty = dirtyTabs();
+      }
       for (const tab of dirty) {
         const g = this.st.dispatcher(tab.dispatcher_id);
         const title = groupTitle(g?.label ?? tab.dispatcher_id);
