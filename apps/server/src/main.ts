@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pino from 'pino';
-import { ConfigError, describeConfig, loadConfig } from './config.js';
+import { archiveWriteOn, ConfigError, describeConfig, loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { createOpsLog, REDACT_PATHS } from './core/opslog.js';
 import { Datatruck } from './core/datatruck.js';
@@ -97,7 +97,7 @@ async function main(): Promise<void> {
       users: cfg.SHEET_USERS_ID,
       logs: cfg.SHEET_LOGS_ID,
       archive: cfg.SHEET_GROSS_ARCHIVE_ID,
-      archiveWrite: cfg.GROSS_ARCHIVE_WRITE,
+      archiveWrite: archiveWriteOn(cfg),
       save: cfg.SHEET_SAVE_BOARD_ID,
     },
     log,

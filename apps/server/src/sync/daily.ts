@@ -31,6 +31,14 @@ import { BoardState } from '../core/state.js';
 import type { CellValue, Schema$CellData, Schema$Request } from '../sheets/client.js';
 import { withTimeout } from '../sheets/client.js';
 import { archiveWeekOf, parseArchiveTab, type ArchiveWeek } from './archive-read.js';
+import {
+  ARCHIVE_STATUS_WORD,
+  archiveTabRequests,
+  buildArchiveRows,
+  findTemplateRows,
+  type ArchiveGroupWeek,
+  type ArchiveTemplateRows,
+} from './archive-write.js';
 
 import {
   eventsArchiveName,
@@ -53,6 +61,8 @@ import { cellValueOf, type SyncEngine } from './engine.js';
 
 /** How often the Gross archive spreadsheet is read again. */
 const ARCHIVE_READ_EVERY_MS = 15 * 60_000;
+/** A failed weekly tab write is tried again after this long (not at every 30 s tick). */
+const ARCHIVE_RETRY_MS = 10 * 60_000;
 
 export interface ArchiveStatus {
   /** Weekly tabs are written (GROSS_ARCHIVE_WRITE). */
@@ -632,11 +642,13 @@ export class DailyJobs {
   // ---------------------------------------------------------------- weekly archive
 
   /**
-   * Weekly archive: when a week is over (Monday 00:00 Central), its Gross is written to a new
-   * tab "MM.DD.YYYY - MM.DD.YYYY" in the owner's history spreadsheet (SHEET_GROSS_ARCHIVE_ID).
-   * The board never changes tabs it did not create. If an admin later changes a past week, the
-   * tab is written again. Weeks before the board's first start are not archived (they are
-   * already in the history spreadsheet). One week per call, within the write budget.
+   * Weekly archive: when a week is over (Monday 00:00 Central), its Gross is written to a new tab
+   * in the Gross archive spreadsheet (SHEET_GROSS_ARCHIVE_ID, with GROSS_ARCHIVE_WRITE), in the
+   * dispatch team's own template and tab name ("30-Nov - 06-Dec"; see archive-write.ts).
+   * The first week written is the one after the newest weekly tab already in that spreadsheet
+   * (and not before the board's own Gross starts). A week the spreadsheet already has is never
+   * written over, and the board never changes a tab it did not create. If an admin later
+   * changes a past week, its tab is written again. One week per call, within the write budget.
    * Returns the archived week's Monday, or null.
    */
   async archiveGrossWeeks(
@@ -645,98 +657,244 @@ export class DailyJobs {
     const archiveId = this.engine.ids.archive;
     // Reading the archive needs only its id; writing weekly tabs is a separate, explicit switch.
     if (!archiveId || !this.engine.ids.archiveWrite || !this.engine.writerEnabled()) return null;
+    if (this.now().getTime() < this.archiveRetryAt) return null; // after a failure
     const thisMonday = mondayOf(businessDay(this.now()));
-    let since = getMeta(this.db, 'archive_since');
-    if (since === null) {
-      since = thisMonday;
-      setMeta(this.db, 'archive_since', since);
+    const from = getMeta(this.db, 'archive_from');
+    if (from !== null) {
+      this.registerArchiveWeeks(from, thisMonday);
+      if (!this.nextArchiveJob(thisMonday)) return null;
     }
-    // Register finished weeks since the first start.
+    const done = await this.engine.lock.run(
+      async (): Promise<{ week: string; title: string } | null> => {
+        if (!this.engine.budget.tryTake(5)) return null;
+        const client = this.engine.client;
+        let title = '';
+        try {
+          const meta = await withTimeout(
+            client.spreadsheets.get({
+              spreadsheetId: archiveId,
+              fields:
+                'sheets(properties(sheetId,title,index,gridProperties(rowCount,columnCount)),conditionalFormats)',
+            }),
+            30_000,
+            'archive meta',
+          );
+          const today = businessDay(this.now());
+          const tabs = (meta.data.sheets ?? []).map((sh) => ({
+            id: sh.properties?.sheetId ?? 0,
+            title: sh.properties?.title ?? '',
+            rows: sh.properties?.gridProperties?.rowCount ?? 1000,
+            cols: sh.properties?.gridProperties?.columnCount ?? 26,
+            rules: sh.conditionalFormats ?? [],
+            week: archiveWeekOf(sh.properties?.title ?? '', today),
+          }));
+          if (from === null) {
+            // First run: continue after the newest week the spreadsheet already has.
+            const newest = tabs.reduce<string | null>(
+              (m, t) => (t.week && (!m || t.week > m) ? t.week : m),
+              null,
+            );
+            const firstDay = (
+              this.db.prepare('SELECT MIN(work_day) AS d FROM gross_daily').get() as {
+                d: string | null;
+              }
+            ).d;
+            let first = newest ? addDays(newest, 7) : thisMonday;
+            const own = firstDay ? mondayOf(firstDay) : thisMonday;
+            if (own > first) first = own;
+            if (first > thisMonday) first = thisMonday;
+            setMeta(this.db, 'archive_from', first);
+            this.engine.log.info(
+              'gross.archive',
+              `Gross arxiviga ${archiveTabName(first)} haftasidan boshlab har dushanba yangi tab yoziladi.`,
+              { upload: true },
+            );
+            this.registerArchiveWeeks(first, thisMonday);
+          }
+          const job = this.nextArchiveJob(thisMonday);
+          if (!job) return null;
+          const ours = job.archived_at !== null && job.tab_title !== '';
+          const mine = ours ? tabs.find((t) => t.title === job.tab_title) : undefined;
+          if (!ours) {
+            const there = tabs.find((t) => t.week === job.week);
+            if (there) {
+              // The spreadsheet already has this week (made by hand): never written over.
+              this.db
+                .prepare("UPDATE gross_archive SET dirty = 0, tab_title = '' WHERE week = ?")
+                .run(job.week);
+              this.engine.log.info(
+                'gross.archive',
+                `${there.title} haftasi arxivda allaqachon bor: board unga yozmaydi.`,
+                { upload: true },
+              );
+              return null;
+            }
+          }
+          title = mine?.title ?? archiveTabName(job.week);
+          // The same name from another year (no year in the name): add the year.
+          if (!mine && tabs.some((t) => t.title === title))
+            title = `${title} ${job.week.slice(0, 4)}`;
+          // Formats come from the newest weekly tab before this week (or any other weekly tab).
+          const weekly = tabs
+            .filter((t) => t.week !== null && t.title !== title)
+            .sort((a, b) => ((a.week as string) < (b.week as string) ? 1 : -1));
+          const source = weekly.find((t) => (t.week as string) < job.week) ?? weekly[0];
+          let template: { sheetId: number; rows: ArchiveTemplateRows } | null = null;
+          if (source) {
+            const res = await withTimeout(
+              client.spreadsheets.values.batchGet({
+                spreadsheetId: archiveId,
+                ranges: [`${q(source.title)}!A1:P600`],
+                valueRenderOption: 'FORMATTED_VALUE',
+              }),
+              30_000,
+              'archive template',
+            );
+            const rows = findTemplateRows((res.data.valueRanges?.[0]?.values ?? []) as unknown[][]);
+            if (rows) template = { sheetId: source.id, rows };
+          }
+          const { groups, plan } = this.archiveGroups(
+            job.week,
+            entriesFor(job.week, addDays(job.week, 6)),
+          );
+          const built = buildArchiveRows(groups, plan);
+          const target = mine?.id ?? this.freeSheetId(tabs.map((t) => t.id));
+          const copy = !mine && template && source ? source : null;
+          await withTimeout(
+            client.spreadsheets.batchUpdate({
+              spreadsheetId: archiveId,
+              requestBody: {
+                requests: archiveTabRequests({
+                  target,
+                  ...(mine ? {} : { create: { title, index: tabs.length } }),
+                  rowCount: mine?.rows ?? copy?.rows ?? 1000,
+                  colCount: mine?.cols ?? copy?.cols ?? 26,
+                  template,
+                  rules: mine?.rules ?? copy?.rules ?? [],
+                  week: job.week,
+                  days: weekDays(job.week),
+                  rows: built.rows,
+                  layout: built.layout,
+                }),
+              },
+            }),
+            60_000,
+            'archive write',
+          );
+          return { week: job.week, title };
+        } catch (err) {
+          this.archiveRetryAt = this.now().getTime() + ARCHIVE_RETRY_MS;
+          this.engine.log.warn(
+            'SYNC-003',
+            'gross.archive',
+            `${title || 'Haftani'} arxiv faylga yozish amaldan keyin xato: 10 daqiqadan keyin qayta uriniladi.`,
+            { detail: err, upload: true },
+          );
+          return null;
+        }
+      },
+    );
+    if (!done) return null;
+    this.db
+      .prepare('UPDATE gross_archive SET dirty = 0, archived_at = ?, tab_title = ? WHERE week = ?')
+      .run(this.now().toISOString(), done.title, done.week);
+    this.engine.log.info(
+      'gross.archive',
+      `${done.title} haftasining Gross ma'lumoti arxiv faylga yozildi.`,
+      {
+        upload: true,
+      },
+    );
+    return done.week;
+  }
+
+  private archiveRetryAt = 0;
+
+  /** Finished weeks from `from` up to this Monday, each to be written once. */
+  private registerArchiveWeeks(from: string, thisMonday: string): void {
     const ins = this.db.prepare(
       'INSERT OR IGNORE INTO gross_archive(week, tab_title, archived_at, dirty) VALUES(?,?,NULL,1)',
     );
-    for (let w = since; w < thisMonday; w = addDays(w, 7)) ins.run(w, archiveTabName(w));
-    const job = this.db
+    for (let w = from; w < thisMonday; w = addDays(w, 7)) ins.run(w, archiveTabName(w));
+  }
+
+  private nextArchiveJob(
+    thisMonday: string,
+  ): { week: string; tab_title: string; archived_at: string | null } | undefined {
+    return this.db
       .prepare(
         'SELECT week, tab_title, archived_at FROM gross_archive WHERE dirty = 1 AND week < ? ORDER BY week LIMIT 1',
       )
       .get(thisMonday) as
       { week: string; tab_title: string; archived_at: string | null } | undefined;
-    if (!job) return null;
-    const { grid, width } = this.grossGrid(job.week, entriesFor(job.week, addDays(job.week, 6)));
-    const ok = await this.engine.lock.run(async () => {
-      if (!this.engine.budget.tryTake(5)) return false;
-      const client = this.engine.client;
-      try {
-        const meta = await withTimeout(
-          client.spreadsheets.get({ spreadsheetId: archiveId, fields: 'sheets.properties' }),
-          30_000,
-          'archive meta',
-        );
-        const tabs = new Map(
-          (meta.data.sheets ?? []).map((sh) => [
-            sh.properties?.title ?? '',
-            sh.properties?.sheetId ?? 0,
-          ]),
-        );
-        let title = job.tab_title;
-        // First write and a tab with this name already exists (made by hand): never overwrite it.
-        if (job.archived_at === null && tabs.has(title) && !title.endsWith(' (board)')) {
-          title = `${job.tab_title} (board)`;
-          this.db
-            .prepare('UPDATE gross_archive SET tab_title = ? WHERE week = ?')
-            .run(title, job.week);
-        }
-        let sheetId = tabs.get(title);
-        if (sheetId === undefined) {
-          const res = await withTimeout(
-            client.spreadsheets.batchUpdate({
-              spreadsheetId: archiveId,
-              requestBody: {
-                requests: [
-                  {
-                    addSheet: {
-                      properties: { title, index: 0, gridProperties: { frozenRowCount: 2 } },
-                    },
-                  },
-                ],
-              },
-            }),
-            30_000,
-            'archive tab',
+  }
+
+  /** A sheetId no tab of the spreadsheet has. */
+  private freeSheetId(used: number[]): number {
+    const taken = new Set(used);
+    let id = 0;
+    while (id === 0 || taken.has(id)) id = 1 + Math.floor(Math.random() * 2_000_000_000);
+    return id;
+  }
+
+  /**
+   * The week's Gross by group for the archive tab: the board's groups in order, named as the
+   * archive names them ("Bob & George"), each truck with its driver, day amounts, miles or day
+   * status, and loads. A day of a mid-week move stays empty in the group that did not own it.
+   */
+  archiveGroups(
+    monday: string,
+    entries: GrossDaily[],
+  ): { groups: ArchiveGroupWeek[]; plan: number } {
+    const wk = this.grossWeek(monday, entries);
+    const byKey = new Map(entries.map((e) => [`${e.work_day}|${e.truck_id}`, e]));
+    const letters = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const known = new Map<string, string>();
+    for (const r of this.db
+      .prepare('SELECT grp FROM archive_entries GROUP BY grp ORDER BY MAX(week) DESC')
+      .all() as { grp: string }[])
+      if (!known.has(letters(r.grp))) known.set(letters(r.grp), r.grp);
+    const nameOf = (id: string, label: string) => {
+      const d = this.engine.state.ref.dispatchers.find((x) => x.dispatcher_id === id);
+      for (const n of [d?.name, d?.label, label])
+        if (n && known.has(letters(n))) return known.get(letters(n)) as string;
+      const words = label.replace(/\s*\/\s*/g, ' & ');
+      return words === words.toUpperCase()
+        ? words
+            .toLowerCase()
+            .replace(/(^|[\s&-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase())
+        : words;
+    };
+    const groups: ArchiveGroupWeek[] = [];
+    for (const g of wk.groups) {
+      const trucks = wk.trucks.filter((t) => t.dispatcher_id === g.dispatcher_id);
+      const has = (truck_id: string) => wk.days.some((d) => byKey.has(`${d}|${truck_id}`));
+      // UPCOMING only for a truck with Gross that week.
+      const listed = g.dispatcher_id === null ? trucks.filter((t) => has(t.truck_id)) : trucks;
+      if (listed.length === 0) continue;
+      groups.push({
+        name: g.dispatcher_id === null ? 'UPCOMING' : nameOf(g.dispatcher_id, g.label),
+        drivers: listed.map((t) => {
+          const days = wk.days.map((d, i) =>
+            t.days_owner[i] === t.dispatcher_id ? byKey.get(`${d}|${t.truck_id}`) : undefined,
           );
-          sheetId = res.data.replies?.[0]?.addSheet?.properties?.sheetId ?? undefined;
-          if (sheetId === undefined) throw new Error('archive tab was not created');
-        }
-        await withTimeout(
-          client.spreadsheets.batchUpdate({
-            spreadsheetId: archiveId,
-            requestBody: { requests: [this.gridRequest(sheetId, grid, width)] },
-          }),
-          30_000,
-          'archive write',
-        );
-        return true;
-      } catch (err) {
-        this.engine.log.warn(
-          'SYNC-003',
-          'gross.archive',
-          `${job.tab_title} haftasini arxiv faylga yozish amaldan keyin xato: keyinroq qayta uriniladi.`,
-          { detail: err, upload: true },
-        );
-        return false;
-      }
-    });
-    if (!ok) return null;
-    this.db
-      .prepare('UPDATE gross_archive SET dirty = 0, archived_at = ? WHERE week = ?')
-      .run(this.now().toISOString(), job.week);
-    this.engine.log.info(
-      'gross.archive',
-      `${job.tab_title} haftasining Gross ma'lumoti arxiv faylga yozildi.`,
-      { upload: true },
-    );
-    return job.week;
+          return {
+            driver: t.driver,
+            unit: t.unit,
+            amounts: days.map((e) => (typeof e?.amount === 'number' ? e.amount : null)),
+            miles: days.map((e) =>
+              typeof e?.miles === 'number'
+                ? e.miles
+                : e?.day_status
+                  ? ARCHIVE_STATUS_WORD[e.day_status]
+                  : null,
+            ),
+            loads: days.map((e) => e?.load_ref ?? ''),
+          };
+        }),
+      });
+    }
+    return { groups, plan: wk.plan_reach };
   }
 
   archiveStatus(): ArchiveStatus {
@@ -782,9 +940,19 @@ export class DailyJobs {
         30_000,
         'archive tabs',
       );
+      // Weeks the board wrote there itself stay the board's own record (not read back).
+      const written = new Set(
+        (
+          this.db
+            .prepare(
+              "SELECT tab_title FROM gross_archive WHERE archived_at IS NOT NULL AND tab_title <> ''",
+            )
+            .all() as { tab_title: string }[]
+        ).map((r) => r.tab_title),
+      );
       const titles = (meta.data.sheets ?? [])
         .map((x) => x.properties?.title ?? '')
-        .filter((t) => archiveWeekOf(t, today) !== null);
+        .filter((t) => archiveWeekOf(t, today) !== null && !written.has(t));
       const res = titles.length
         ? await withTimeout(
             client.spreadsheets.values.batchGet({

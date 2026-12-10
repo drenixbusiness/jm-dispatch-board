@@ -200,7 +200,8 @@ sudo nano /etc/jm-board/env
 ```
 
 `SHEET_GROSS_ARCHIVE_ID=` qatorini shunday qiling (qator bo'lmasa, qo'shing).
-`GROSS_ARCHIVE_WRITE` qatorini **qo'shmang**:
+`GROSS_ARCHIVE_WRITE` qatorini **qo'shmang**. Haftalik yozish uchun pastdagi 10.12.2026 bo'limiga
+qarang: u nusxaga yozadi, asl arxivga emas.
 
 ```
 SHEET_GROSS_ARCHIVE_ID=1fizu7k-1foMND6PNcul0bykhGjMAu5LhI3BNZte3Xvk
@@ -214,6 +215,67 @@ sudo systemctl restart jm-board
 
 4. Tekshirish: Admin → Metrics'da "Gross archive: 60 weeks read"; Gross history'da "Whole archive"
    tugmasi, "Summarize by: Driver". Logs jadvalida `gross.archive.read` yozuvi chiqadi.
+
+### 10.12.2026: har dushanba o'tgan hafta arxiv nusxasiga yoziladi
+
+Board har dushanba **00:00 Central** (Amerika vaqti) dan keyin 30 soniya ichida o'tgan haftaning
+Gross'ini arxiv **nusxasiga** yangi tab qilib yozadi.
+
+- **Tab nomi** jamoanikidek bo'ladi (`30-Nov - 06-Dec`), tab oxiriga qo'shiladi.
+- **Ichi jamoa shablonida bo'ladi:**
+  - guruh nomi;
+  - har driverga 3 qator: summa, mil/holat, load;
+  - `C@lc` qatori;
+  - o'ngda guruh xulosasi;
+  - pastda `Total drivers` va kunlik jami qatorlar;
+  - jamilar formula bilan hisoblanadi.
+- **Rang va formatlar** nusxadagi eng oxirgi haftalik tabdan olinadi.
+- **Asl arxivga** ("Gross archive Joshua Meuzelaar LLC") board hech qachon yozmaydi. ID asl arxivniki
+  bo'lsa, yozish o'chiq qoladi. Startup logida
+  `GROSS_ARCHIVE_WRITE: refused` chiqadi.
+
+Yoqish:
+
+1. Yangi versiyani qo'ying (`deploy/release.sh`).
+2. Nusxani `jm-board-sync@jm-board-514018.iam.gserviceaccount.com` ga **Editor** qilib ulashing.
+3. Sozlamalar fayli (`sudo nano /etc/jm-board/env`) da ikkita qator shunday bo'lsin. ID — nusxa
+   havolasidagi `/d/` bilan `/edit` orasidagi qism:
+
+```
+SHEET_GROSS_ARCHIVE_ID=<nusxaning ID'si>
+GROSS_ARCHIVE_WRITE=1
+```
+
+4. `sudo systemctl restart jm-board`
+
+Nima bo'ladi:
+
+- **Qaysi haftadan boshlanadi.** Birinchi ishga tushganda board nusxadagi eng yangi haftalik tabni
+  topadi (hozir `23-Nov - 29-Nov`) va keyingi haftadan boshlaydi. Yarim daqiqa ichida
+  `30-Nov - 06-Dec` tabi paydo bo'ladi, unga board'dagi o'sha hafta Gross'i yoziladi. Keyin har
+  dushanba bitta tab qo'shiladi.
+- **Board'ning o'sha haftadagi Gross'i to'liq bo'lmasa** (dispetcherlar hali eski jadvalda ishlagan
+  bo'lsa), `30-Nov - 06-Dec` da summa kam chiqadi. Asl arxivdagi shu tab bilan solishtiring, u yerda
+  Weekly gross $366,183.
+  - Asl tab kerak bo'lsa, **yoqishdan oldin** uni nusxaga qo'lda ko'chiring (tabni o'ng tugma bilan
+    bosing → Copy to → nusxa) va nomini `30-Nov - 06-Dec` qiling.
+  - Shunda board `07-Dec - 13-Dec` dan, ya'ni 14-dekabr dushanbadan boshlaydi.
+- **Qo'lda qilingan tab.** Nusxada o'sha hafta tabi allaqachon bo'lsa, board unga tegmaydi va
+  "(board)" nusxa ham qo'shmaydi.
+- **Admin tuzatishi.** Admin o'tgan haftani tuzatsa, board yaratgan tab qayta yoziladi. Tabga qo'lda
+  kiritilgan o'zgarishlar shunda yo'qoladi.
+- **Gross history** nusxadagi jamoa tablarini o'qiydi. Board yozgan tablar qayta o'qilmaydi: u
+  haftalar board'ning o'z yozuvidan ko'rsatiladi.
+
+Tekshirish: Logs jadvalida `gross.archive` yozuvlari chiqadi:
+
+- "... haftasidan boshlab har dushanba yangi tab yoziladi";
+- "30-Nov - 06-Dec haftasining Gross ma'lumoti arxiv faylga yozildi".
+
+Admin → Metrics'da Gross archive yoqilgan va oxirgi hafta ko'rinadi.
+
+Orqaga qaytarishdan (`rollback.sh`) **oldin** `GROSS_ARCHIVE_WRITE=1` qatorini o'chiring. Aks holda
+eski versiya nusxaga o'z formatida (`11.30.2026 - 12.06.2026`) tab yoza boshlaydi.
 
 ### Save board jadvalini ulash
 

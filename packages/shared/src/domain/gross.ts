@@ -92,10 +92,28 @@ export function proratedPlan(weeklyPlan: number, days: number): number {
   return Math.round(((weeklyPlan * days) / 7) * 100) / 100;
 }
 
-/** Name of the archive tab for a week: "11.02.2026 - 11.08.2026" (Mon - Sun, US order). */
+const MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+/**
+ * Name of the archive tab for a week as the dispatch team names it: "30-Nov - 06-Dec"
+ * (Monday - Sunday, no year).
+ */
 export function archiveTabName(monday: string): string {
-  const fmt = (d: string) => `${d.slice(5, 7)}.${d.slice(8, 10)}.${d.slice(0, 4)}`;
   const [y, m, dd] = monday.split('-').map(Number) as [number, number, number];
-  const sun = new Date(Date.UTC(y, m - 1, dd + 6)).toISOString().slice(0, 10);
-  return `${fmt(monday)} - ${fmt(sun)}`;
+  const fmt = (d: Date) =>
+    `${String(d.getUTCDate()).padStart(2, '0')}-${MONTHS_SHORT[d.getUTCMonth()]}`;
+  return `${fmt(new Date(Date.UTC(y, m - 1, dd)))} - ${fmt(new Date(Date.UTC(y, m - 1, dd + 6)))}`;
 }

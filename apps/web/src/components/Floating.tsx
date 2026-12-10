@@ -116,7 +116,7 @@ export function Floating({
           id={id}
           role={role}
           aria-label={label}
-          className={`glass-float sheet-in absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col !rounded-b-none !bg-[var(--sticky)] px-2 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 ${className}`}
+          className={`glass-float solid sheet-in absolute inset-x-0 bottom-0 flex max-h-[75dvh] flex-col !rounded-b-none !bg-[var(--sticky-solid)] px-2 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 ${className}`}
         >
           <span className="mx-auto mb-1 h-1 w-10 flex-none rounded-full bg-[var(--line-strong)]" />
           <div className="flex-none px-3 pb-2 pt-1 text-[13px] font-semibold text-text-2">
@@ -137,7 +137,7 @@ export function Floating({
       aria-label={label}
       data-floating=""
       {...scrollByHand}
-      className={`glass-float pop-in fixed z-[70] overflow-y-auto overscroll-contain !rounded-[14px] !bg-[var(--sticky)] p-1 ${className}`}
+      className={`glass-float solid pop-in fixed z-[70] overflow-y-auto overscroll-contain !rounded-[14px] !bg-[var(--sticky-solid)] p-1 ${className}`}
       style={{
         pointerEvents: 'auto',
         visibility: pos ? 'visible' : 'hidden',

@@ -2,7 +2,7 @@
  * The board in the owner's Glass design (JM-Board-Glass / -Dark): a hero card with the trucks
  * that need attention and the "on the road" ring with dispatcher bubbles, a "Waiting for load"
  * card, four stat cards, the Trucks list (tabs All / Attention / On the road / Waiting /
- * Off duty, attention first) and a floating truck panel with the status picker (press a letter),
+ * Off duty, in the board's status order) and a floating truck panel with the status picker (press a letter),
  * the working fields and notes. Saving goes through the same optimistic write path as the grid.
  */
 import { ArrowUpRight, Check, Loader2, Plus, X } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  boardStatusRank,
   bucketOf,
   can,
   canEditTruckRow,
@@ -146,7 +147,9 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
   const shown = base
     .filter((t) => tab === 'all' || bucketOf(t.status) === tab)
     .slice()
-    .sort((a, b) => Number(bucketOf(b.status) === 'att') - Number(bucketOf(a.status) === 'att'));
+    // Status order (Reserved, Ready, Covered, …, Upcoming); the same status keeps the
+    // dispatcher's truck order (the sort is stable).
+    .sort((a, b) => boardStatusRank(a.status) - boardStatusRank(b.status));
   const ids = shown.map((t) => t.truck_id);
   const selT = sel ? all.find((t) => t.truck_id === sel && (allowUpcoming || !isUp(t))) : undefined;
 
@@ -569,7 +572,7 @@ export function GlassBoard({ onSheetView }: { onSheetView: () => void }) {
               <span className="flex flex-col gap-0.5">
                 <span className="text-[15px] font-semibold">Trucks</span>
                 <span className="text-[11.5px] text-muted">
-                  {shown.length} of {base.length} shown, attention first
+                  {shown.length} of {base.length} shown, by status
                 </span>
               </span>
               <div

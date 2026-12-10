@@ -532,6 +532,34 @@ export class FakeSheets implements SheetsClient {
       this.reindex(book);
       return { addSheet: { properties: { sheetId, title, index: sh.index } } };
     }
+    if (req.duplicateSheet) {
+      const d = req.duplicateSheet;
+      const src = this.sheetById(book, d.sourceSheetId);
+      const title = d.newSheetName ?? `Copy of ${src.title}`;
+      if (book.sheets.some((s) => s.title === title))
+        throw apiError(400, `A sheet with the name "${title}" already exists.`);
+      const sheetId = d.newSheetId ?? this.nextSheetId++;
+      if (book.sheets.some((s) => s.sheetId === sheetId))
+        throw apiError(400, `A sheet with the id ${sheetId} already exists.`);
+      const index = d.insertSheetIndex ?? book.sheets.length;
+      for (const s of book.sheets) if (s.index >= index) s.index++;
+      const copy: FakeSheet = {
+        ...clone(src),
+        sheetId,
+        title,
+        index,
+        protectedRanges: [],
+        pastes: [],
+      };
+      // Rules and merges now point at the copy.
+      copy.conditionalFormats = copy.conditionalFormats.map((r) => {
+        const rule = r as { ranges?: { sheetId?: number }[] };
+        return { ...rule, ranges: (rule.ranges ?? []).map((g) => ({ ...g, sheetId })) };
+      });
+      book.sheets.push(copy);
+      this.reindex(book);
+      return { duplicateSheet: { properties: { sheetId, title, index: copy.index } } };
+    }
     if (req.deleteSheet) {
       const sh = this.sheetById(book, req.deleteSheet.sheetId);
       book.sheets = book.sheets.filter((s) => s !== sh);
@@ -567,7 +595,7 @@ export class FakeSheets implements SheetsClient {
       const sh = this.sheetById(book, sheetId);
       const r0 = u.start?.rowIndex ?? u.range?.startRowIndex ?? 0;
       const c0 = u.start?.columnIndex ?? u.range?.startColumnIndex ?? 0;
-      if (u.range && (u.fields ?? '').includes('userEnteredValue')) {
+      if (u.range && (u.fields === '*' || (u.fields ?? '').includes('userEnteredValue'))) {
         // With a range, cells not covered by `rows` are cleared (real API behaviour).
         const r1 = Math.min(u.range.endRowIndex ?? sh.rows.length, sh.rows.length);
         for (let r = r0; r < r1; r++) {
@@ -662,6 +690,14 @@ export class FakeSheets implements SheetsClient {
       const rule = req.addConditionalFormatRule.rule;
       const sid = rule?.ranges?.[0]?.sheetId;
       this.sheetById(book, sid).conditionalFormats.push(clone(rule));
+      return {};
+    }
+    if (req.updateConditionalFormatRule) {
+      const u = req.updateConditionalFormatRule;
+      const sh = this.sheetById(book, u.sheetId);
+      const i = u.index ?? 0;
+      if (i >= sh.conditionalFormats.length) throw apiError(400, 'No conditional format at index');
+      sh.conditionalFormats[i] = clone(u.rule);
       return {};
     }
     if (req.deleteConditionalFormatRule) {

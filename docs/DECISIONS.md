@@ -101,7 +101,7 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 
 **Weekly archive**
 
-- **Since 2026-12-02 the writer is off behind `GROSS_ARCHIVE_WRITE`** (see "Gross archive read into history" below): the archive is read, not written, until the owner confirms. Before it is turned on it must write the team's own template and tab names ("30-Nov - 06-Dec"); the notes below describe the writer as first built.
+- **Since 2026-12-02 the writer is off behind `GROSS_ARCHIVE_WRITE`** (see "Gross archive read into history" below): the archive is read, not written, until the owner confirms. **Since 2026-12-10 it writes the team's own template and tab names into a copy of the archive** (see "Weekly Gross tabs in the team's template" below); the notes below describe the writer as first built.
 
 - Target: the owner's existing spreadsheet with ~2 years of Gross (`SHEET_GROSS_ARCHIVE_ID`, optional; archive is off without it). A service account cannot create new spreadsheet files on a plain Google account (no Drive storage), so the board adds a **tab** per week instead.
 - Tab name: `MM.DD.YYYY - MM.DD.YYYY` (Monday - Sunday, US order), inserted as the first tab. Same layout as the board's Gross tab (driver, truck, Mon-Sun amount / miles or day status / load, total, plan reach, statistics).
@@ -166,7 +166,7 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - **The team's template:** a group starts with a row holding only its name ("Magnus", "Bob & George"); each driver takes three rows (name, truck # and the day amounts; miles or a day status; loads). Empty driver slots, the "C@lc" group summaries and the totals at the bottom are skipped. Tab names carry no year: it is the year in which the first day is a Monday. Each week's plan is read from the tab (Total minus Plan Reach): $7,000 until May 2026, $8,000 since June.
 - **Days count as typed.** In 12 of the 60 weeks (read on 2026-12-02) the sheet's own totals differ from its day amounts, because of errors in the sheet: an amount typed as text that `SUM` skips (CEDRICK PATTERSON, 06-Oct-2025: $6,950 entered, Total $4,750), a Total formula pointing at another row (CHISENALL LLOYD, 15-Jun-2026: `=SUM(D117:K117)` on row 126), the bottom "Daily gross" formula missing a driver (POLYNICE ULRICK, 06-Oct-2025; RENALDO CARTER, 12-Oct-2026) or adding other cells. History follows the day amounts.
 - **Gross history:** for every week the archive has, the archive is the record and the board's own entries of that week are left out, so nothing counts twice. Later weeks are the board's. An archive day's group is mapped to a board dispatcher by name ("Bob & George" is BOB/GEORGE), its unit to a board truck only when exactly one truck has that number; otherwise it stays its own unit. Archive days are marked "Archive"; other text of the day ("load canceled", "new driver") is shown as a note. "Summarize by: Driver" groups by the driver's name across trucks and weeks; "Truck" by truck. "Whole archive" sets the range from the archive's first week.
-- **Writing is a separate switch:** `GROSS_ARCHIVE_WRITE=1` would let the board write a tab per finished week. It is off: the owner reviews the read data first, and the writer must first be changed to the team's template and tab names.
+- **Writing is a separate switch:** `GROSS_ARCHIVE_WRITE=1` lets the board write a tab per finished week. Since 2026-12-10 the writer uses the team's template and tab names. It writes only to a copy, never to the original (see "Weekly Gross tabs in the team's template").
 
 ## Who sees Gross; admin is the top role (owner's request, 2026-12-03)
 
@@ -191,6 +191,34 @@ Requested by the owner after M7. These replace the brief where they differ (the 
   - The truck's row stays in the Trucks tab with `DELETED` in the active column, for two reasons. Gross history stores entries by truck id, so it still finds the unit. A new truck never gets the same id.
   - An older server reads `DELETED` as an archived truck. A deleted truck cannot be restored, changed or given a driver (VAL-004).
 - **Archived drivers without a truck.** These were hidden everywhere before. Under **Show archived** they now appear in "Drivers without a truck", with Restore and Delete.
+
+## Board list in status order; Save board filters and speed (owner's request, 2026-12-10)
+
+- **Board list order.** The board list (Glass board) is ordered by status, top to bottom, in the order the owner gave: Reserved, Ready, Covered, Dispatched, At the PU, Enroute, At the DEL, Load issue, Truck issue, Shop, Rest, Home, Stop, No answer, Upcoming (`BOARD_ORDER` in `packages/shared/src/statuses.ts`).
+  - The owner's list leaves out two statuses. RE-UPDATE (not updated yet today) stays on top until the dispatcher sets the real status, and HOLD FOR LOAD stands with READY.
+  - Trucks with the same status keep the dispatcher's truck order.
+  - A truck moves as soon as its status changes, and the selection stays on it.
+  - This replaces "attention first".
+- **Sheet view is not reordered.** It keeps the Today tab's order, the same row numbers as the Google sheet. Its keyboard editing works by row position, so rows moving under a dispatcher would send an edit to the wrong truck.
+- **Save board filters.** The Driver name list has a search box. With a dispatcher chosen, the list holds only the drivers with loads under that dispatcher. Choosing another dispatcher clears a driver who is not in that dispatcher's list. The fields share the whole width of the filter bar.
+- **Speed on slow devices.** Rows are drawn 100 at a time ("Show 100 more"). Only one layout is drawn: the table, or the cards on phones. The page no longer redraws on every board change, because it does not read the live board. Dropdown lists draw at most 150 matches and have a solid background with no blur.
+
+## Weekly Gross tabs in the team's template, into a copy of the archive (owner's request, 2026-12-10)
+
+- **Why nothing was written.** The owner made a copy of the Gross archive for the board. The weekly writer was off (`GROSS_ARCHIVE_WRITE` not set), so the copy stopped at "23-Nov - 29-Nov". Production read the original archive, not the copy. The writer also still used the board's own layout and "MM.DD.YYYY - MM.DD.YYYY" names.
+- **What the board writes now.** On Monday 00:00 Central the board writes the finished week to a new tab, within 30 seconds. It goes into `SHEET_GROSS_ARCHIVE_ID`, which is now the copy.
+  - The tab name is the team's, for example "30-Nov - 06-Dec". The tab is added after the last tab.
+  - The content follows the team's template (`apps/server/src/sync/archive-write.ts`). Each group has a title row and at least five driver slots, so the group summary fits beside them. Each driver takes three rows:
+    - name, truck #, day amounts, the checkbox, Total, Plan Reach, and the week sum
+    - miles, or the day status in the team's word ("home", "Shop")
+    - loads, with RPM in N
+  - After the slots come the C@lc row, the O..P summary and the totals at the bottom.
+  - Totals are formulas, as in the team's tabs. One change: RPM shows "-" instead of #DIV/0! when there are no miles.
+- **Formats.** The new tab is a copy of the newest weekly tab in that spreadsheet. Below row 3 it is cleared and rebuilt, so every row type takes that tab's own formats: colors, the checkbox, and the merged name, truck and total cells. Conditional colors are stretched over the new rows. With no weekly tab to copy, the board adds a plain tab with the same header and rows.
+- **Which weeks.** The first run continues after the newest weekly tab already in the spreadsheet (meta `archive_from`), and never before the board's first Gross day. For the copy that is "30-Nov - 06-Dec", written from the board's own Gross of that week.
+- **Tabs the board leaves alone.** A week the spreadsheet already has (a tab made by hand) is never written over, and no "(board)" copy is added. The board never changes a tab it did not create. When an admin corrects a past week, the board's own tab for that week is written again.
+- **Reading.** Gross history still reads the spreadsheet's weekly tabs, except the tabs the board wrote: those weeks stay the board's own record.
+- **The original is safe.** `GROSS_ARCHIVE_WRITE=1` with the original archive's id is refused. The writer stays off, and the startup log says why (`TEAM_ARCHIVE_ORIGINAL` in `config.ts`).
 
 ## Gross when a truck moves to another dispatcher mid-week (owner's request, 2026-12-09)
 

@@ -6,7 +6,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   businessDay,
   canEditSave,
@@ -26,7 +26,7 @@ import { titleCase, TopBar } from '../components/Shell';
 import { Empty, ErrorState, Loading } from '../components/States';
 import { api } from '../lib/api';
 import { useErrorText, useMe } from '../lib/auth';
-import { useLive } from '../lib/live';
+import { PHONE, useMedia } from '../lib/media';
 import { useToast } from '../lib/toast';
 
 const usd = (n: number) => formatMoney(n);
@@ -249,13 +249,162 @@ function SaveForm({
 }
 
 const NO_FILTERS = { driver: '', load: '', from: '', to: '', kind: '', dispatcher: '' };
+/** Rows drawn at first and added by "Show more". */
+const PAGE = 100;
+
+interface RowsProps {
+  rows: SaveEntry[];
+  groupName: (id: string) => string;
+  editable: (e: SaveEntry) => boolean;
+  onEdit: (e: SaveEntry) => void;
+  onDelete: (e: SaveEntry) => void;
+}
+
+/** The table (tablet and desktop). Memoized: a dialog or a toast does not redraw the rows. */
+const SaveTable = memo(function SaveTable({
+  rows,
+  groupName,
+  editable,
+  onEdit,
+  onDelete,
+}: RowsProps) {
+  return (
+    <div className="panel table-card overflow-x-auto">
+      <table className="data-table" aria-label="Save board">
+        <thead>
+          <tr>
+            {[
+              'Load ID',
+              'Driver Name',
+              'Dispatcher',
+              'Date',
+              'Booked Rate',
+              "Driver's rate",
+              'Amount',
+              'Save/Add',
+              'Note',
+              '',
+            ].map((h, i) => (
+              <th key={h || i} scope="col">
+                {h ? h : <span className="sr-only">Actions</span>}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((e) => (
+            <tr key={e.id} data-save={e.load_id}>
+              <td className="mono">{e.load_id}</td>
+              <td className="whitespace-nowrap">{e.driver.toUpperCase()}</td>
+              <td>{groupName(e.dispatcher_id)}</td>
+              <td className="mono whitespace-nowrap">{showDay(e.day)}</td>
+              <td className="mono text-right">{usd(e.booked_rate)}</td>
+              <td className="mono text-right">{usd(e.driver_rate)}</td>
+              <td className={`mono text-right font-semibold ${amountCls(e.amount)}`}>
+                {signed(e.amount)}
+              </td>
+              <td>
+                <KindChip kind={e.kind} />
+              </td>
+              <td className="max-w-[320px] text-text-2">
+                <span className="line-clamp-2" title={e.note}>
+                  {e.note}
+                </span>
+              </td>
+              <td className="whitespace-nowrap text-right">
+                {editable(e) && (
+                  <>
+                    <button
+                      className="btn btn-sm"
+                      aria-label={`Edit load ${e.load_id}`}
+                      onClick={() => onEdit(e)}
+                    >
+                      <Pencil size={13} />
+                    </button>{' '}
+                    <button
+                      className="btn btn-sm text-danger"
+                      aria-label={`Delete load ${e.load_id}`}
+                      onClick={() => onDelete(e)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
+
+/** One card per load (phones). */
+const SaveCards = memo(function SaveCards({
+  rows,
+  admin,
+  groupName,
+  editable,
+  onEdit,
+  onDelete,
+}: RowsProps & { admin: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {rows.map((e) => (
+        <article key={e.id} className="panel p-3" data-save={e.load_id}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="mono font-semibold">{e.load_id}</span>
+            <span className="flex items-center gap-2">
+              <b className={`mono ${amountCls(e.amount)}`}>{signed(e.amount)}</b>
+              <KindChip kind={e.kind} />
+            </span>
+          </div>
+          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px]">
+            <dt className="text-muted">Driver</dt>
+            <dd>{e.driver.toUpperCase()}</dd>
+            {admin && (
+              <>
+                <dt className="text-muted">Dispatcher</dt>
+                <dd>{groupName(e.dispatcher_id)}</dd>
+              </>
+            )}
+            <dt className="text-muted">Date</dt>
+            <dd className="mono">{showDay(e.day)}</dd>
+            <dt className="text-muted">Booked / Driver</dt>
+            <dd className="mono">
+              {usd(e.booked_rate)} / {usd(e.driver_rate)}
+            </dd>
+            {e.note && (
+              <>
+                <dt className="text-muted">Note</dt>
+                <dd>{e.note}</dd>
+              </>
+            )}
+          </dl>
+          {editable(e) && (
+            <div className="mt-2 flex justify-end gap-2">
+              <button className="btn btn-sm" onClick={() => onEdit(e)}>
+                <Pencil size={13} /> Edit
+              </button>
+              <button className="btn btn-sm text-danger" onClick={() => onDelete(e)}>
+                <Trash2 size={13} /> Delete
+              </button>
+            </div>
+          )}
+        </article>
+      ))}
+    </div>
+  );
+});
 
 export function SaveBoardPage() {
   const me = useMe();
   const qc = useQueryClient();
   const toast = useToast();
   const formatError = useErrorText();
-  useLive();
+  // No useLive here: the page needs no board data, and a board update anywhere would redraw
+  // the whole table (Save board changes still come in: the app refreshes ['save']).
+  const phone = useMedia(PHONE);
   const user = me.user;
   const admin = isAdmin(user.role);
   const q = useQuery({
@@ -272,8 +421,11 @@ export function SaveBoardPage() {
     return () => clearTimeout(t);
   }, [loadInput]);
   const data = q.data;
-  const groupName = (id: string) =>
-    titleCase(data?.groups.find((g) => g.dispatcher_id === id)?.label ?? id);
+  const labels = useMemo(
+    () => new Map((data?.groups ?? []).map((g) => [g.dispatcher_id, titleCase(g.label)])),
+    [data],
+  );
+  const groupName = useCallback((id: string) => labels.get(id) ?? titleCase(id), [labels]);
   const mayAdd = admin
     ? !user.read_only && (data?.groups.length ?? 0) > 0
     : canEditSave(user, user.dispatcher_id);
@@ -303,9 +455,30 @@ export function SaveBoardPage() {
       net: Math.round((saved - added) * 100) / 100,
     };
   }, [rows]);
-  const driverNames = useMemo(
-    () => [...new Set((data?.entries ?? []).map((e) => e.driver.toUpperCase()))].sort(),
-    [data],
+  // Driver names in the Save board, all and per dispatcher: with a dispatcher chosen, the
+  // Driver name list has only the drivers of that dispatcher.
+  const namesBy = useMemo(() => {
+    const all = new Set<string>();
+    const by = new Map<string, Set<string>>();
+    for (const e of data?.entries ?? []) {
+      const n = e.driver.toUpperCase();
+      all.add(n);
+      let s = by.get(e.dispatcher_id);
+      if (!s) by.set(e.dispatcher_id, (s = new Set()));
+      s.add(n);
+    }
+    return { all, by };
+  }, [data]);
+  const namesOf = (dispatcher: string) =>
+    dispatcher ? (namesBy.by.get(dispatcher) ?? new Set<string>()) : namesBy.all;
+  const driverOptions = useMemo(
+    () => [
+      { value: '', label: 'All drivers' },
+      ...[...(filters.dispatcher ? (namesBy.by.get(filters.dispatcher) ?? []) : namesBy.all)]
+        .sort()
+        .map((n) => ({ value: n, label: n })),
+    ],
+    [namesBy, filters.dispatcher],
   );
   const filtered = Object.values(filters).some(Boolean) || !!loadInput;
   const remove = async (e: SaveEntry) => {
@@ -317,7 +490,13 @@ export function SaveBoardPage() {
       toast({ title: formatError(x), tone: 'error' });
     }
   };
-  const editable = (e: SaveEntry) => canEditSave(user, e.dispatcher_id);
+  const editable = useCallback((e: SaveEntry) => canEditSave(user, e.dispatcher_id), [user]);
+  const openEdit = useCallback((e: SaveEntry) => setForm({ entry: e }), []);
+  // A page of rows at a time (a slow phone draws 100 rows at once, not 2,000). New filters start
+  // from the first page again.
+  const [paged, setPaged] = useState({ filters, limit: PAGE });
+  const limit = paged.filters === filters ? paged.limit : PAGE;
+  const visible = useMemo(() => rows.slice(0, limit), [rows, limit]);
   const sheet = data?.sheet;
   return (
     <>
@@ -359,12 +538,15 @@ export function SaveBoardPage() {
             {sheet.hint}
           </div>
         )}
+        {/* The fields share the whole width: each grows by its weight (driver names are long,
+            Save/Add is short) and wraps to the next line on a narrow screen. Every weight is 1 or
+            more, so a field alone on a line fills it. */}
         <section
-          className="panel mb-3 flex flex-wrap items-end gap-x-3 gap-y-2 p-3"
+          className="panel mb-3 flex flex-wrap items-end gap-x-3 gap-y-2.5 p-3"
           role="search"
           aria-label="Save board filters"
         >
-          <label className="flex w-full min-w-0 flex-col gap-1 sm:w-40">
+          <label className="flex min-w-0 flex-[1.4_1_10rem] flex-col gap-1">
             <span className="label !mb-0">Load ID</span>
             <input
               className="input mono h-9 w-full min-w-0 max-sm:h-11"
@@ -375,21 +557,20 @@ export function SaveBoardPage() {
               onChange={(e) => setLoadInput(e.target.value)}
             />
           </label>
-          <div className="flex w-full min-w-0 flex-col gap-1 sm:w-52">
+          <div className="flex min-w-0 flex-[2.2_1_13rem] flex-col gap-1">
             <span className="label !mb-0" aria-hidden>
               Driver name
             </span>
             <Select
               label="Driver name"
+              searchable
+              listMinWidth={240}
               value={filters.driver}
               onChange={(v) => setFilters({ ...filters, driver: v })}
-              options={[
-                { value: '', label: 'All drivers' },
-                ...driverNames.map((n) => ({ value: n, label: n })),
-              ]}
+              options={driverOptions}
             />
           </div>
-          <div className="grid w-full grid-cols-2 gap-3 sm:w-auto sm:grid-cols-[9rem_9rem]">
+          <div className="grid min-w-0 flex-[2.8_1_17rem] grid-cols-2 gap-3">
             <div className="flex min-w-0 flex-col gap-1">
               <span className="label !mb-0" aria-hidden>
                 Date from
@@ -415,7 +596,7 @@ export function SaveBoardPage() {
               />
             </div>
           </div>
-          <div className="flex w-full min-w-0 flex-col gap-1 sm:w-36">
+          <div className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1">
             <span className="label !mb-0" aria-hidden>
               Save/Add
             </span>
@@ -431,14 +612,21 @@ export function SaveBoardPage() {
             />
           </div>
           {admin && (
-            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-44">
+            <div className="flex min-w-0 flex-[1.6_1_11rem] flex-col gap-1">
               <span className="label !mb-0" aria-hidden>
                 Dispatcher
               </span>
               <Select
                 label="Dispatcher"
                 value={filters.dispatcher}
-                onChange={(v) => setFilters({ ...filters, dispatcher: v })}
+                onChange={(v) =>
+                  // A driver of another dispatcher is no longer in the list: show all drivers.
+                  setFilters({
+                    ...filters,
+                    dispatcher: v,
+                    driver: filters.driver && !namesOf(v).has(filters.driver) ? '' : filters.driver,
+                  })
+                }
                 options={[
                   { value: '', label: 'All dispatchers' },
                   ...(data?.groups ?? []).map((g) => ({
@@ -452,7 +640,7 @@ export function SaveBoardPage() {
           {filtered && (
             <button
               type="button"
-              className="btn h-9 max-sm:h-11"
+              className="btn h-9 flex-none max-sm:h-11"
               onClick={() => {
                 setFilters(NO_FILTERS);
                 setLoadInput('');
@@ -491,118 +679,41 @@ export function SaveBoardPage() {
               </Empty>
             ) : (
               <>
-                <div className="panel table-card hidden overflow-x-auto md:block">
-                  <table className="data-table" aria-label="Save board">
-                    <thead>
-                      <tr>
-                        {[
-                          'Load ID',
-                          'Driver Name',
-                          'Dispatcher',
-                          'Date',
-                          'Booked Rate',
-                          "Driver's rate",
-                          'Amount',
-                          'Save/Add',
-                          'Note',
-                          '',
-                        ].map((h, i) => (
-                          <th key={h || i} scope="col">
-                            {h ? h : <span className="sr-only">Actions</span>}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((e) => (
-                        <tr key={e.id} data-save={e.load_id}>
-                          <td className="mono">{e.load_id}</td>
-                          <td className="whitespace-nowrap">{e.driver.toUpperCase()}</td>
-                          <td>{groupName(e.dispatcher_id)}</td>
-                          <td className="mono whitespace-nowrap">{showDay(e.day)}</td>
-                          <td className="mono text-right">{usd(e.booked_rate)}</td>
-                          <td className="mono text-right">{usd(e.driver_rate)}</td>
-                          <td className={`mono text-right font-semibold ${amountCls(e.amount)}`}>
-                            {signed(e.amount)}
-                          </td>
-                          <td>
-                            <KindChip kind={e.kind} />
-                          </td>
-                          <td className="max-w-[320px] text-text-2">
-                            <span className="line-clamp-2" title={e.note}>
-                              {e.note}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap text-right">
-                            {editable(e) && (
-                              <>
-                                <button
-                                  className="btn btn-sm"
-                                  aria-label={`Edit load ${e.load_id}`}
-                                  onClick={() => setForm({ entry: e })}
-                                >
-                                  <Pencil size={13} />
-                                </button>{' '}
-                                <button
-                                  className="btn btn-sm text-danger"
-                                  aria-label={`Delete load ${e.load_id}`}
-                                  onClick={() => setDeleting(e)}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex flex-col gap-2 md:hidden">
-                  {rows.map((e) => (
-                    <article key={e.id} className="panel p-3" data-save={e.load_id}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="mono font-semibold">{e.load_id}</span>
-                        <span className="flex items-center gap-2">
-                          <b className={`mono ${amountCls(e.amount)}`}>{signed(e.amount)}</b>
-                          <KindChip kind={e.kind} />
-                        </span>
-                      </div>
-                      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px]">
-                        <dt className="text-muted">Driver</dt>
-                        <dd>{e.driver.toUpperCase()}</dd>
-                        {admin && (
-                          <>
-                            <dt className="text-muted">Dispatcher</dt>
-                            <dd>{groupName(e.dispatcher_id)}</dd>
-                          </>
-                        )}
-                        <dt className="text-muted">Date</dt>
-                        <dd className="mono">{showDay(e.day)}</dd>
-                        <dt className="text-muted">Booked / Driver</dt>
-                        <dd className="mono">
-                          {usd(e.booked_rate)} / {usd(e.driver_rate)}
-                        </dd>
-                        {e.note && (
-                          <>
-                            <dt className="text-muted">Note</dt>
-                            <dd>{e.note}</dd>
-                          </>
-                        )}
-                      </dl>
-                      {editable(e) && (
-                        <div className="mt-2 flex justify-end gap-2">
-                          <button className="btn btn-sm" onClick={() => setForm({ entry: e })}>
-                            <Pencil size={13} /> Edit
-                          </button>
-                          <button className="btn btn-sm text-danger" onClick={() => setDeleting(e)}>
-                            <Trash2 size={13} /> Delete
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
+                {phone ? (
+                  <SaveCards
+                    rows={visible}
+                    admin={admin}
+                    groupName={groupName}
+                    editable={editable}
+                    onEdit={openEdit}
+                    onDelete={setDeleting}
+                  />
+                ) : (
+                  <SaveTable
+                    rows={visible}
+                    groupName={groupName}
+                    editable={editable}
+                    onEdit={openEdit}
+                    onDelete={setDeleting}
+                  />
+                )}
+                {rows.length > visible.length && (
+                  <div
+                    className="mt-3 flex flex-wrap items-center justify-center gap-3 text-[12.5px] text-muted"
+                    data-testid="save-more"
+                  >
+                    <span>
+                      {visible.length} of {rows.length} loads shown
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setPaged({ filters, limit: limit + PAGE })}
+                    >
+                      Show {Math.min(PAGE, rows.length - visible.length)} more
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </>

@@ -1664,67 +1664,227 @@ describe('CEO insights and admin metrics', () => {
 });
 
 describe('weekly gross archive', () => {
-  it('writes last week to a new tab on Monday 00:00 CT, never touches other tabs, rewrites after a change', async () => {
-    const api = await makeApi(); // Fri 2026-11-06 09:00 CT
-    const { daily, service } = api.ctx;
-    const entries = (a: string, b: string) => service.grossRange(a, b);
-    // the owner's own tabs, one of them with the same name as a board week
+  /** A weekly tab as the team makes it: a group of five slots, another group, the totals. */
+  async function teamTab(api: Api, title: string): Promise<number> {
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: { requests: [{ addSheet: { properties: { title } } }] },
+    });
+    const slot = (name: string, unit: string, amount: string) => [
+      ['', name, unit, amount, '', '', '', '', '', '', 'FALSE', amount || '$0.00', '-$8,000.00'],
+      ['', '', '', '500.00', 'home'],
+      ['', '', '', 'L-1'],
+    ];
+    const grid = [
+      ['', 'See Gross Archive'],
+      ['', 'Driver Name', 'Truck #', '26 October'],
+      ['', 'Joshua Meuzelaar LLC'],
+      ['', 'Magnus'],
+      ...slot('OLD DRIVER', '1212', '$1,000.00'),
+      ...slot('', '', ''),
+      ...slot('', '', ''),
+      ...slot('', '', ''),
+      ...slot('', '', ''),
+      ['', 'C@lc', '1', '1.00'],
+      ['', 'Bob & George'],
+      ...slot('', '', ''),
+      ['', 'C@lc', '0', '0.00'],
+      ['', 'Total drivers', 'Daily gross ', '$1,000.00'],
+    ];
+    await api.fake.spreadsheets.values.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: { valueInputOption: 'RAW', data: [{ range: `'${title}'!A1`, values: grid }] },
+    });
+    const sheetId = api.fake.peekSheet(IDS.archive, title)?.sheetId ?? -1;
+    // The team's colors: group titles, Plan Reach below zero.
     await api.fake.spreadsheets.batchUpdate({
       spreadsheetId: IDS.archive,
       requestBody: {
         requests: [
-          { addSheet: { properties: { title: '2025 (old)' } } },
-          { addSheet: { properties: { title: '11.09.2026 - 11.15.2026' } } },
+          {
+            addConditionalFormatRule: {
+              rule: {
+                ranges: [
+                  {
+                    sheetId,
+                    startRowIndex: 2,
+                    endRowIndex: 26,
+                    startColumnIndex: 0,
+                    endColumnIndex: 16,
+                  },
+                ],
+                booleanRule: {
+                  condition: {
+                    type: 'CUSTOM_FORMULA',
+                    values: [{ userEnteredValue: '=($B3<>"")*($C3="")' }],
+                  },
+                },
+              },
+            },
+          },
+          {
+            addConditionalFormatRule: {
+              rule: {
+                ranges: [
+                  {
+                    sheetId,
+                    startRowIndex: 0,
+                    endRowIndex: 26,
+                    startColumnIndex: 12,
+                    endColumnIndex: 13,
+                  },
+                ],
+                booleanRule: {
+                  condition: { type: 'NUMBER_LESS', values: [{ userEnteredValue: '0' }] },
+                },
+              },
+            },
+          },
         ],
       },
     });
-    await api.fake.spreadsheets.values.batchUpdate({
+    return sheetId;
+  }
+
+  it('on Monday 00:00 CT writes last week to a new tab in the team template; never another tab', async () => {
+    const api = await makeApi(); // Fri 2026-11-06 09:00 CT
+    const { daily, service } = api.ctx;
+    const entries = (a: string, b: string) => service.grossRange(a, b);
+    const tplId = await teamTab(api, '26-Oct - 01-Nov'); // the newest week the archive has
+    await api.fake.spreadsheets.batchUpdate({
       spreadsheetId: IDS.archive,
-      requestBody: {
-        valueInputOption: 'RAW',
-        data: [{ range: "'2025 (old)'!A1", values: [['keep me']] }],
-      },
+      requestBody: { requests: [{ addSheet: { properties: { title: 'Sheet2' } } }] },
     });
-    expect(await daily.archiveGrossWeeks(entries)).toBeNull(); // nothing finished yet
+    const before = api.fake.peek(IDS.archive, "'26-Oct - 01-Nov'!A1:P30");
     const frank = await api.login('frank');
     await api.call('PUT', '/api/gross/2026-11-04/T005', {
       auth: frank,
-      body: { request_id: uuid(), amount: 4321, deadhead_miles: 10, loaded_miles: 1490 },
+      body: {
+        request_id: uuid(),
+        amount: 4321,
+        deadhead_miles: 10,
+        loaded_miles: 1490,
+        load_ref: 'LD-77',
+        trailer_id: '0007',
+        pickup_date: '2026-11-04',
+        delivery_date: '2026-11-05',
+      },
     });
+    await api.call('PUT', '/api/gross/2026-11-05/T005', {
+      auth: frank,
+      body: { request_id: uuid(), day_status: 'HOME' },
+    });
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull(); // the week is not over
+    // The board continues after the archive's newest week (26-Oct): 02-Nov is the first.
+    expect(getMeta(api.ctx.db, 'archive_from')).toBe('2026-11-02');
 
-    // Monday 2026-11-09 00:00 CT = 06:00 UTC
+    // Sunday 23:59 CT (CST, UTC-6): still the same week.
+    api.clock.now = Date.parse('2026-11-09T05:59:30Z');
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(api.fake.tabTitles(IDS.archive)).not.toContain('02-Nov - 08-Nov');
+
+    // Monday 00:00 CT
     api.clock.now = Date.parse('2026-11-09T06:00:30Z');
     expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-02');
-    const tab = '11.02.2026 - 11.08.2026';
-    expect(api.fake.tabTitles(IDS.archive)).toContain(tab);
-    const grid = api.fake.peek(IDS.archive, `'${tab}'!A1:N40`);
-    expect(grid[0]?.slice(0, 2)).toEqual(['Gross', '11/02/2026 - 11/08/2026']);
-    expect(grid.some((r) => r[4] === 4321)).toBe(true); // Wed column
-    expect(api.fake.peek(IDS.archive, "'2025 (old)'!A1:A1")[0]?.[0]).toBe('keep me');
+    const tab = '02-Nov - 08-Nov';
+    expect(api.fake.tabTitles(IDS.archive)).toEqual(['26-Oct - 01-Nov', 'Sheet2', tab]);
+    const g = api.fake.peek(IDS.archive, `'${tab}'!A1:P70`);
+    // The seven dates as date serials (shown "2 November" by the copied format).
+    expect(g[1]?.slice(3, 10)).toEqual([46328, 46329, 46330, 46331, 46332, 46333, 46334]);
+    expect(g[3]?.[1]).toBe('Magnus'); // D1 MAGNUS, named as the team names it
+    expect(g[4]?.slice(1, 3)).toEqual(['Driver 1', '01']);
+    // Magnus has four trucks and one empty slot; then C@lc; then Frank.
+    expect(g[19]?.[1]).toBe('C@lc');
+    expect(g[19]?.[2]).toBe('=COUNTA(C5:C19)');
+    expect(g[20]?.[1]).toBe('Frank');
+    const t5 = g[21] as unknown[];
+    expect(t5.slice(1, 3)).toEqual(['Driver 5', '01']);
+    expect(t5[5]).toBe(4321); // Wednesday
+    expect(t5.slice(10, 14)).toEqual([false, '=SUM(D22:K22)', '=L22-8000', '=SUM(D22:J22)']);
+    expect(g[22]?.[5]).toBe(1500); // miles
+    expect(g[22]?.[6]).toBe('home'); // Thursday: the day status in the team's word
+    expect(g[23]?.[5]).toBe('LD-77');
+    expect(g[23]?.[13]).toBe('=IF(OR(N22=0, N23=0),"-",N22/N23)');
+    // The group's summary beside its first rows.
+    expect(g[21]?.[14]).toBe('Total');
+    expect(g[22]?.slice(14, 16)).toEqual(['Gross', '=SUM(L22:L36)']);
+    expect(g[23]?.slice(14, 16)).toEqual(['Total trks', '=C37']);
+    expect(g[36]?.[1]).toBe('C@lc');
+    expect(g[37]?.[1]).toBe('Theo');
+    // The totals at the bottom.
+    expect(g[54]?.slice(1, 3)).toEqual(['Total drivers', 'Daily gross ']);
+    expect(String(g[54]?.[3])).toMatch(/^=SUM\(D5,D8,.*D22,.*\)$/);
+    expect(g[54]?.slice(10, 12)).toEqual(['Weekly gross', '=SUM(D55:J55)']);
+    expect(g[55]?.[1]).toBe('=COUNTA(B5:B19,B22:B36,B39:B53)');
+    expect(g.length).toBe(59);
+    // Formats are the team tab's own: the new tab is its copy, rebuilt with its row formats.
+    const sheet = api.fake.peekSheet(IDS.archive, tab);
+    expect(sheet?.pastes.every((p) => p.from === tplId && p.type === 'PASTE_FORMAT')).toBe(true);
+    expect(sheet?.pastes.length).toBe(3 * 4 + 1);
+    expect(sheet?.merges).toContainEqual({ r0: 21, r1: 24, c0: 1, c1: 3 }); // name and truck #
+    const rules = sheet?.conditionalFormats as {
+      ranges: { sheetId: number; endRowIndex: number }[];
+    }[];
+    expect(rules.map((r) => r.ranges[0])).toMatchObject([
+      { sheetId: sheet?.sheetId, endRowIndex: 59 },
+      { sheetId: sheet?.sheetId, endRowIndex: 59 },
+    ]);
+    // The team's tab is unchanged.
+    expect(api.fake.peek(IDS.archive, "'26-Oct - 01-Nov'!A1:P30")).toEqual(before);
     expect(await daily.archiveGrossWeeks(entries)).toBeNull(); // done, not written again
 
-    // the dispatcher can no longer change last week; an admin can, and the tab is written again
-    expect(
-      code(
-        await api.call('PUT', '/api/gross/2026-11-05/T005', {
-          auth: await api.login('frank'), // the old session expired over the weekend
-          body: { request_id: uuid(), amount: 1 },
-        }),
-      ),
-    ).toBe('PERM-005');
+    // An admin corrects last week: the same tab is written again (no new tab).
     const admin = await api.login('admin');
     await api.call('PUT', '/api/gross/2026-11-05/T005', {
       auth: admin,
       body: { request_id: uuid(), amount: 1111 },
     });
     expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-02');
-    expect(api.fake.peek(IDS.archive, `'${tab}'!A1:N40`).some((r) => r[5] === 1111)).toBe(true);
+    expect(api.fake.tabTitles(IDS.archive)).toHaveLength(3);
+    expect(api.fake.peek(IDS.archive, `'${tab}'!G22:G22`)[0]?.[0]).toBe(1111);
 
-    // next Monday: a tab with that name already exists (made by hand) -> "(board)" suffix
+    // The board's own tab is not read back: that week stays the board's record.
+    expect(await daily.readArchiveIfDue(true)).toBe(1);
+    const weeks = api.ctx.db.prepare('SELECT week FROM archive_weeks').all();
+    expect(weeks).toEqual([{ week: '2026-10-26' }]);
+
+    // Next Monday the team already made that week by hand: the board leaves it alone.
+    await api.fake.spreadsheets.batchUpdate({
+      spreadsheetId: IDS.archive,
+      requestBody: { requests: [{ addSheet: { properties: { title: '09-Nov - 15-Nov' } } }] },
+    });
     api.clock.now = Date.parse('2026-11-16T06:01:00Z');
-    expect(await daily.archiveGrossWeeks(entries)).toBe('2026-11-09');
-    expect(api.fake.tabTitles(IDS.archive)).toContain('11.09.2026 - 11.15.2026 (board)');
-    expect(api.ctx.daily.archiveStatus()).toMatchObject({ enabled: true, last_week: '2026-11-09' });
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(api.fake.tabTitles(IDS.archive)).toHaveLength(4);
+    expect(api.fake.peek(IDS.archive, "'09-Nov - 15-Nov'!A1:P5")).toEqual([]);
+    expect(await daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(api.ctx.daily.archiveStatus()).toMatchObject({ enabled: true, last_week: '2026-11-02' });
+  });
+
+  it('starts with the current week when the archive has no weekly tab', async () => {
+    const api = await makeApi(); // Fri 2026-11-06
+    const entries = (a: string, b: string) => api.ctx.service.grossRange(a, b);
+    await api.call('PUT', '/api/gross/2026-11-04/T005', {
+      auth: await api.login('frank'),
+      body: { request_id: uuid(), amount: 900 },
+    });
+    expect(await api.ctx.daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(getMeta(api.ctx.db, 'archive_from')).toBe('2026-11-02');
+    api.clock.now = Date.parse('2026-11-09T06:00:30Z');
+    // Google fails once: tried again after 10 minutes, not at every 30 s tick.
+    api.fake.failNext(500, 1, 'write');
+    expect(await api.ctx.daily.archiveGrossWeeks(entries)).toBeNull();
+    const calls = api.fake.calls.length;
+    api.clock.now += 30_000;
+    expect(await api.ctx.daily.archiveGrossWeeks(entries)).toBeNull();
+    expect(api.fake.calls.length).toBe(calls);
+    api.clock.now += 10 * 60_000;
+    expect(await api.ctx.daily.archiveGrossWeeks(entries)).toBe('2026-11-02');
+    // No team tab to copy: a plain tab with the team's header and rows.
+    const g = api.fake.peek(IDS.archive, "'02-Nov - 08-Nov'!A1:P30");
+    expect(g[0]?.[1]).toBe('See Gross Archive');
+    expect(g[1]?.slice(1, 3)).toEqual(['Driver Name', 'Truck #']);
+    expect(g[21]?.[5]).toBe(900);
   });
 
   it('Gross history comes back from the Gross_Daily tab when SQLite is lost', async () => {

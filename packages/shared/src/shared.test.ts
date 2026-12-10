@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOARD_ORDER,
+  boardStatusRank,
   ERRORS,
   STATUSES,
   STATUS_COLORS,
@@ -16,6 +18,33 @@ describe('status table', () => {
     expect(statusByHotkey('q')?.code).toBe('HOME');
     expect(statusByHotkey('Y')?.code).toBe('UPCOMING');
     expect(statusByHotkey('p')).toBeUndefined();
+  });
+
+  it('orders the board list as the owner asked, every status once', () => {
+    expect([...BOARD_ORDER].sort()).toEqual(STATUSES.map((s) => s.code).sort());
+    const trucks = ['UPCOMING', 'NO ANSWER', 'STOP', 'HOME', 'REST', 'SHOP', 'TRUCK ISSUE']
+      .concat(['LOAD ISSUE', 'AT THE DEL', 'ENROUTE', 'AT THE PU', 'DISPATCHED', 'COVERED'])
+      .concat(['READY', 'RESERVED', 'HOLD FOR LOAD', 'RE-UPDATE', 'SOMETHING ELSE']);
+    expect(trucks.sort((a, b) => boardStatusRank(a) - boardStatusRank(b))).toEqual([
+      'RE-UPDATE',
+      'RESERVED',
+      'READY',
+      'HOLD FOR LOAD',
+      'COVERED',
+      'DISPATCHED',
+      'AT THE PU',
+      'ENROUTE',
+      'AT THE DEL',
+      'LOAD ISSUE',
+      'TRUCK ISSUE',
+      'SHOP',
+      'REST',
+      'HOME',
+      'STOP',
+      'NO ANSWER',
+      'UPCOMING',
+      'SOMETHING ELSE',
+    ]);
   });
 
   it('has colors for every status', () => {

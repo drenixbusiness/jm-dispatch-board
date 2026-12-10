@@ -36,6 +36,37 @@ export const STATUSES: readonly StatusDef[] = [
 ] as const;
 
 export const STATUS_CODES = STATUSES.map((s) => s.code);
+
+/**
+ * The order trucks stand in on the board list, top to bottom (owner's request, 2026-12-10).
+ * RE-UPDATE (not updated yet today) stays on top until the dispatcher sets the real status;
+ * HOLD FOR LOAD stands with READY. Trucks with the same status keep the dispatcher's order.
+ */
+export const BOARD_ORDER: readonly string[] = [
+  'RE-UPDATE',
+  'RESERVED',
+  'READY',
+  'HOLD FOR LOAD',
+  'COVERED',
+  'DISPATCHED',
+  'AT THE PU',
+  'ENROUTE',
+  'AT THE DEL',
+  'LOAD ISSUE',
+  'TRUCK ISSUE',
+  'SHOP',
+  'REST',
+  'HOME',
+  'STOP',
+  'NO ANSWER',
+  'UPCOMING',
+];
+const boardRank = new Map(BOARD_ORDER.map((c, i) => [c, i]));
+
+/** Place of a status in BOARD_ORDER (an unknown status goes last). */
+export function boardStatusRank(code: string): number {
+  return boardRank.get(code) ?? BOARD_ORDER.length;
+}
 export const UPCOMING = 'UPCOMING';
 
 const byCode = new Map(STATUSES.map((s) => [s.code, s]));

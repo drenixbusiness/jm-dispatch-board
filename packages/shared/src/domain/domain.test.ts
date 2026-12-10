@@ -389,8 +389,9 @@ describe('plan and archive helpers', () => {
     expect(proratedPlan(8000, 7)).toBe(8000);
     expect(proratedPlan(8000, 30)).toBe(34285.71);
   });
-  it('archive tab name is Monday - Sunday', () => {
-    expect(archiveTabName('2026-11-02')).toBe('11.02.2026 - 11.08.2026');
-    expect(archiveTabName('2026-12-28')).toBe('12.28.2026 - 01.03.2027');
+  it('archive tab name is Monday - Sunday, as the team names its tabs', () => {
+    expect(archiveTabName('2026-11-30')).toBe('30-Nov - 06-Dec');
+    expect(archiveTabName('2026-11-02')).toBe('02-Nov - 08-Nov');
+    expect(archiveTabName('2026-12-28')).toBe('28-Dec - 03-Jan');
   });
 });

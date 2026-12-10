@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GroupHeader, TruckRow } from '@jm/shared';
 import { BoardGrid } from './BoardGrid';
+import { LIST_CAP, Select } from './Select';
 import { StatusMenu } from './StatusMenu';
 import { StatusPill } from './StatusPill';
 
@@ -157,5 +158,59 @@ describe('BoardGrid', () => {
     const load = document.querySelector('[data-col="load"]') as HTMLElement;
     fireEvent.keyDown(load, { key: 'Enter' });
     expect(screen.queryByLabelText('Load')).toBeNull();
+  });
+});
+
+describe('Select with a search box', () => {
+  // jsdom has no scrolling.
+  Element.prototype.scrollIntoView = () => {};
+  const names = Array.from({ length: 400 }, (_, i) => `DRIVER ${String(i).padStart(3, '0')}`);
+  const options = [
+    { value: '', label: 'All drivers' },
+    ...names.map((n) => ({ value: n, label: n })),
+  ];
+
+  it('draws at most LIST_CAP rows, filters as you type and picks with Enter', () => {
+    const onChange = vi.fn();
+    render(
+      <Select label="Driver name" searchable value="" onChange={onChange} options={options} />,
+    );
+    fireEvent.click(screen.getByRole('combobox', { name: 'Driver name' }));
+    expect(screen.getAllByRole('option')).toHaveLength(LIST_CAP);
+    expect(screen.getByText(`${options.length - LIST_CAP} more: type to narrow down`)).toBeTruthy();
+    const box = screen.getByLabelText('Search Driver name');
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: '39' } });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'DRIVER 039',
+      'DRIVER 139',
+      'DRIVER 239',
+      'DRIVER 339',
+      'DRIVER 390',
+      'DRIVER 391',
+      'DRIVER 392',
+      'DRIVER 393',
+      'DRIVER 394',
+      'DRIVER 395',
+      'DRIVER 396',
+      'DRIVER 397',
+      'DRIVER 398',
+      'DRIVER 399',
+    ]);
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('DRIVER 139');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('typing on the closed button opens the list with those letters', () => {
+    render(
+      <Select label="Driver name" searchable value="" onChange={() => {}} options={options} />,
+    );
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Driver name' }), { key: '7' });
+    expect((screen.getByLabelText('Search Driver name') as HTMLInputElement).value).toBe('7');
+    expect(screen.getAllByRole('option')[0]?.textContent).toBe('DRIVER 007');
+    fireEvent.keyDown(screen.getByLabelText('Search Driver name'), { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 });

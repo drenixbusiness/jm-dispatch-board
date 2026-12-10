@@ -103,7 +103,7 @@ const STATUS: Record<string, DayStatus> = {
 };
 
 /** A group heading: a name and nothing else on the row (a count may stand in the truck column). */
-function isGroupRow(row: readonly unknown[]): boolean {
+export function isGroupRow(row: readonly unknown[]): boolean {
   const b = clean(row[1]);
   if (!b || /^(c@lc|total drivers|driver name|see gross archive)$/i.test(b)) return false;
   if (/^joshua meuzelaar/i.test(b) || /^\d+$/.test(b)) return false;
@@ -114,7 +114,7 @@ function isGroupRow(row: readonly unknown[]): boolean {
 }
 
 /** A driver's first row: a name and the Total cell (every driver row has its SUM there). */
-function isDriverRow(row: readonly unknown[]): boolean {
+export function isDriverRow(row: readonly unknown[]): boolean {
   const b = clean(row[1]);
   if (!b || /^(c@lc|total drivers|driver name|see gross archive)$/i.test(b)) return false;
   if (/^joshua meuzelaar/i.test(b) || /^\d+$/.test(b)) return false;

@@ -52,6 +52,23 @@ const envSchema = z.object({
 
 export type Config = z.infer<typeof envSchema>;
 
+/**
+ * The dispatch team's original Gross archive ("Gross archive Joshua Meuzelaar LLC"). The board
+ * may read it but never writes to it (owner's rule): weekly tabs go to a copy.
+ */
+export const TEAM_ARCHIVE_ORIGINAL = '1fizu7k-1foMND6PNcul0bykhGjMAu5LhI3BNZte3Xvk';
+
+/** Weekly tabs are written: GROSS_ARCHIVE_WRITE is on and the archive is not the team's original. */
+export function archiveWriteOn(
+  cfg: Pick<Config, 'GROSS_ARCHIVE_WRITE' | 'SHEET_GROSS_ARCHIVE_ID'>,
+): boolean {
+  return (
+    cfg.GROSS_ARCHIVE_WRITE &&
+    !!cfg.SHEET_GROSS_ARCHIVE_ID &&
+    cfg.SHEET_GROSS_ARCHIVE_ID !== TEAM_ARCHIVE_ORIGINAL
+  );
+}
+
 export class ConfigError extends Error {}
 
 export function loadConfig(
@@ -100,7 +117,11 @@ export function describeConfig(cfg: Config): Record<string, string | number> {
     SHEET_GROSS_ARCHIVE_ID: cfg.SHEET_GROSS_ARCHIVE_ID
       ? mask(cfg.SHEET_GROSS_ARCHIVE_ID)
       : 'not set (Gross archive not read)',
-    GROSS_ARCHIVE_WRITE: cfg.GROSS_ARCHIVE_WRITE ? 'on (a tab per finished week)' : 'off',
+    GROSS_ARCHIVE_WRITE: archiveWriteOn(cfg)
+      ? 'on (a tab per finished week)'
+      : cfg.GROSS_ARCHIVE_WRITE
+        ? "refused: SHEET_GROSS_ARCHIVE_ID is the team's original archive (read only)"
+        : 'off',
     SHEET_SAVE_BOARD_ID: cfg.SHEET_SAVE_BOARD_ID
       ? mask(cfg.SHEET_SAVE_BOARD_ID)
       : 'not set (Save board kept in the app only)',
