@@ -55,7 +55,12 @@ interface LiveCtx {
   remote: Map<string, RemoteMark>;
   /** Cells that should flash now (remote or conflict), key truck|field -> kind. */
   flashes: Map<string, { kind: 'remote' | 'conflict'; at: number }>;
-  editCell: (truckId: string, field: WorkingField, value: string | number | null) => Promise<void>;
+  /** Resolves true when the server took the value, false when it did not (the cell says why). */
+  editCell: (
+    truckId: string,
+    field: WorkingField,
+    value: string | number | null,
+  ) => Promise<boolean>;
   saveLoad: (truck: TruckRow, changes: TruckChangesInput) => Promise<void>;
   refetch: () => void;
 }
@@ -287,7 +292,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const editCell = useCallback(
     async (truckId: string, field: WorkingField, value: string | number | null) => {
       const base = serverRows.current.get(truckId);
-      if (!base) return;
+      if (!base) return false;
       const key = cellKey(truckId, field);
       // Optimistic: show the value at once.
       pending.current.set(truckId, { ...pending.current.get(truckId), [field]: value });
@@ -302,7 +307,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       };
 
       // One request at a time per truck, each with the latest confirmed version.
-      const run = async () => {
+      const run = async (): Promise<boolean> => {
         const cur = serverRows.current.get(truckId) ?? base;
         try {
           const res = await api<{ row: TruckRow; warnings: { code: string; message: string }[] }>(
@@ -329,6 +334,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
                 description: `${truckId}: "${String(value)}"`,
                 tone: 'info',
               });
+          return true;
         } catch (e) {
           clearPending();
           if (e instanceof ApiError && e.code === 'VER-001' && e.body?.current) {
@@ -336,7 +342,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             setCell(key, null);
             flash([key], 'conflict');
             toast({ title: formatError(e), tone: 'warn' });
-            return;
+            return false;
           }
           // Roll back to the last confirmed row.
           replaceRow(serverRows.current.get(truckId) ?? cur, { force: true });
@@ -349,11 +355,15 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           );
           if (e instanceof ApiError && e.code === 'MODE-001')
             void qc.invalidateQueries({ queryKey: ['board'] });
+          return false;
         }
       };
       const next = (chains.current.get(truckId) ?? Promise.resolve()).then(run);
-      chains.current.set(truckId, next);
-      await next;
+      chains.current.set(
+        truckId,
+        next.then(() => undefined),
+      );
+      return next;
     },
     [qc, replaceRow, setCell, flash, toast, diagnostics, formatError],
   );

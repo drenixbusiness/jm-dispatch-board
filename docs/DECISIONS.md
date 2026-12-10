@@ -200,7 +200,17 @@ Requested by the owner after M7. These replace the brief where they differ (the 
   - A truck moves as soon as its status changes, and the selection stays on it.
   - This replaces "attention first".
 - **Sheet view is not reordered.** It keeps the Today tab's order, the same row numbers as the Google sheet. Its keyboard editing works by row position, so rows moving under a dispatcher would send an edit to the wrong truck.
-- **Save board filters.** The Driver name list has a search box. With a dispatcher chosen, the list holds only the drivers with loads under that dispatcher. Choosing another dispatcher clears a driver who is not in that dispatcher's list. The fields share the whole width of the filter bar.
+- **Save board filters.** The Driver name list has a search box. The fields share the whole width of the filter bar.
+  - With a dispatcher chosen (and on a dispatcher's own Save board), the list holds only the drivers on that dispatcher's trucks today. It does not hold every name in that dispatcher's old loads: the first version did, and the owner saw drivers of other teams under Magnus.
+  - A dispatcher with no trucks now (archived) lists the names in its loads. With all dispatchers, the list has every driver on the board and every name in the Save board.
+  - A team load ("A & B") shows under either driver.
+  - Choosing another dispatcher clears a driver who is not in that dispatcher's list.
+- **Save board updates live.** The browser now listens for `save.updated`. Before, a load added by someone else appeared only after a page reload.
+- **Truck panel: location and Save (same day).** Current location (Pickup when the truck has a delivery), Delivery and ETA each have their own labelled box, so it is clear where to type. A Save button under Notes writes what changed and closes the panel, and the board shows the new values at once.
+  - Enter saves; in Notes, Ctrl+Enter saves. Esc in a field puts it back as it was.
+  - If the server refuses a value, the panel stays open with the typed text, and the field says why.
+  - Closing the panel without Save (X, Esc, another truck) still saves what was typed, as the fields did before, so nothing typed is lost.
+  - Status still changes at once, by a click or a letter.
 - **Speed on slow devices.** Rows are drawn 100 at a time ("Show 100 more"). Only one layout is drawn: the table, or the cards on phones. The page no longer redraws on every board change, because it does not read the live board. Dropdown lists draw at most 150 matches and have a solid background with no blur.
 
 ## Weekly Gross tabs in the team's template, into a copy of the archive (owner's request, 2026-12-10)

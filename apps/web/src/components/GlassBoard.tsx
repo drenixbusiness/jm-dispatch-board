@@ -6,7 +6,13 @@
  * the working fields and notes. Saving goes through the same optimistic write path as the grid.
  */
 import { ArrowUpRight, Check, Loader2, Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -763,53 +769,12 @@ function FieldState({ truck, field }: { truck: string; field: string }) {
 }
 
 /**
- * Text that looks exactly like the design's static value, but can be edited in place when the
- * user may change that field (click, type, Enter or click away saves; Esc cancels).
+ * The truck panel's text fields (owner's request, 2026-12-10): typed in their own boxes and
+ * written together by Save, which then closes the panel. Enter saves (Ctrl+Enter in Notes);
+ * Esc puts the field back as it was. Status still changes at once (a click or a letter).
  */
-function InlineEdit({
-  t,
-  field,
-  label,
-  value,
-  placeholder,
-  className,
-  disabled,
-}: {
-  t: TruckRow;
-  field: WorkingField;
-  label: string;
-  value: string;
-  placeholder?: string;
-  className: string;
-  disabled: boolean;
-}) {
-  const live = useLive();
-  const [v, setV] = useState<string | null>(null);
-  if (disabled) return <span className={className}>{value || placeholder || '—'}</span>;
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <input
-        aria-label={`${label} ${t.truck_id}`}
-        className={`w-full min-w-0 rounded-[6px] border-0 bg-transparent p-0 outline-none focus:bg-[var(--chip)] focus:shadow-[0_0_0_2px_var(--accent-ring)] ${className}`}
-        value={v ?? value}
-        placeholder={placeholder}
-        onChange={(e) => setV(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-          if (e.key === 'Escape') {
-            setV(null);
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        onBlur={() => {
-          if (v !== null && v !== value) void live.editCell(t.truck_id, field, v);
-          setV(null);
-        }}
-      />
-      <FieldState truck={t.truck_id} field={field} />
-    </span>
-  );
-}
+const PANEL_TEXT = ['origin', 'destination', 'eta_raw', 'notes'] as const;
+type PanelText = (typeof PANEL_TEXT)[number];
 
 function TruckPanel({
   t,
@@ -828,9 +793,81 @@ function TruckPanel({
   onClose: () => void;
 }) {
   const live = useLive();
-  const [draft, setDraft] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Partial<Record<PanelText, string>>>({});
+  const [saving, setSaving] = useState(false);
   const [editingLoad, setEditingLoad] = useState(false);
   const statusOk = canEdit('status');
+  const textOk = PANEL_TEXT.some((f) => canEdit(f));
+  const changedIn = (d: Partial<Record<PanelText, string>>, row: TruckRow) =>
+    PANEL_TEXT.filter((f) => d[f] !== undefined && d[f] !== row[f] && canEdit(f));
+  const changed = changedIn(drafts, t);
+  const setText = (f: PanelText, v: string) => setDrafts((d) => ({ ...d, [f]: v }));
+  const revert = (f: PanelText) =>
+    setDrafts((d) => {
+      const n = { ...d };
+      delete n[f];
+      return n;
+    });
+
+  // Closing the panel without Save (X, Esc, another truck) still keeps what was typed, as the
+  // fields did before there was a Save button.
+  const latest = useRef({ drafts, t, changedIn, editCell: live.editCell, open: true, sent: false });
+  latest.current = { ...latest.current, drafts, t, changedIn, editCell: live.editCell };
+  useEffect(() => {
+    const l = latest;
+    l.current.open = true;
+    return () => {
+      const c = l.current;
+      c.open = false;
+      if (c.sent) return;
+      for (const f of c.changedIn(c.drafts, c.t))
+        void c.editCell(c.t.truck_id, f, c.drafts[f] ?? '');
+    };
+  }, []);
+
+  /** Save: write what changed, then close; the board shows the new values at once. */
+  const save = async () => {
+    if (saving) return;
+    const todo = changed;
+    if (todo.length === 0) return onClose();
+    setSaving(true);
+    latest.current.sent = true;
+    const ok = await Promise.all(todo.map((f) => live.editCell(t.truck_id, f, drafts[f] ?? '')));
+    // Another truck was opened meanwhile: leave that one open.
+    if (!latest.current.open) return;
+    if (ok.every(Boolean)) return onClose();
+    // Something was not saved: stay open with the text typed (the field says why).
+    latest.current.sent = false;
+    setSaving(false);
+  };
+  const keys =
+    (f: PanelText) => (e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (e.key === 'Enter' && (f !== 'notes' || e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void save();
+      } else if (e.key === 'Escape') {
+        revert(f);
+        e.currentTarget.blur();
+      }
+    };
+  const field = (f: PanelText, label: string, placeholder: string) => (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="flex min-h-4 items-center gap-1.5 text-[11.5px] text-muted">
+        {label} <FieldState truck={t.truck_id} field={f} />
+      </span>
+      <input
+        aria-label={`${label} ${t.truck_id}`}
+        className="input h-9 min-w-0 font-medium max-sm:h-11 max-sm:text-[16px]"
+        value={drafts[f] ?? t[f]}
+        placeholder={canEdit(f) ? placeholder : '—'}
+        disabled={!canEdit(f) || saving}
+        maxLength={200}
+        autoComplete="off"
+        onChange={(e) => setText(f, e.target.value)}
+        onKeyDown={keys(f)}
+      />
+    </label>
+  );
   const tile = 'flex min-w-0 flex-col gap-[3px] rounded-[14px] bg-[var(--chip)] px-3 py-2.5';
   const panel = (
     <aside
@@ -899,41 +936,14 @@ function TruckPanel({
         </span>
       </div>
       {editingLoad && <BoardLoadDialog truck={t} onClose={() => setEditingLoad(false)} />}
-      <div className="flex flex-col gap-2.5 rounded-[16px] bg-[var(--chip)] p-3.5">
-        <span className="flex flex-col leading-[1.35]">
-          <span className="text-[11px] text-muted">
-            {t.destination ? 'Pickup' : 'Current location'}
-          </span>
-          <InlineEdit
-            t={t}
-            field="origin"
-            label="Pickup"
-            value={t.origin}
-            className="font-semibold text-text"
-            disabled={!canEdit('origin')}
-          />
-        </span>
-        <span className="flex flex-col leading-[1.35]">
-          <span className="flex items-center gap-1 text-[11px] text-muted">
-            <span className="whitespace-nowrap">Delivery, ETA</span>
-            <InlineEdit
-              t={t}
-              field="eta_raw"
-              label="ETA"
-              value={t.eta_raw}
-              className="text-[11px] text-muted"
-              disabled={!canEdit('eta_raw')}
-            />
-          </span>
-          <InlineEdit
-            t={t}
-            field="destination"
-            label="Delivery"
-            value={t.destination}
-            className="font-semibold text-text"
-            disabled={!canEdit('destination')}
-          />
-        </span>
+      {/* Where the truck is and where it goes: each in its own box, so it is clear where to
+          type. The label follows the saved row, not the text being typed. */}
+      <div className="flex flex-col gap-3 rounded-[16px] bg-[var(--chip)] p-3.5">
+        {field('origin', t.destination ? 'Pickup' : 'Current location', 'City, ST')}
+        <div className="grid grid-cols-[minmax(0,1fr)_116px] gap-2.5">
+          {field('destination', 'Delivery', 'City, ST')}
+          {field('eta_raw', 'ETA', '06 5 PM')}
+        </div>
       </div>
       <div className="flex flex-col gap-2">
         <span className="flex justify-between text-[11.5px] text-muted">
@@ -971,17 +981,34 @@ function TruckPanel({
         </span>
         <textarea
           aria-label={`Notes ${t.truck_id}`}
-          value={draft ?? t.notes}
-          disabled={!canEdit('notes')}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            if (draft !== null && draft !== t.notes) void live.editCell(t.truck_id, 'notes', draft);
-            setDraft(null);
-          }}
+          value={drafts.notes ?? t.notes}
+          disabled={!canEdit('notes') || saving}
+          onChange={(e) => setText('notes', e.target.value)}
+          onKeyDown={keys('notes')}
           placeholder="Add a note for the team"
-          className="min-h-[84px] resize-y rounded-[14px] border border-[var(--card-border)] bg-[var(--chip)] px-3 py-2.5 leading-[1.45] text-text outline-none focus-visible:outline-2 focus-visible:outline-[var(--accent-ring)]"
+          className="min-h-[84px] resize-y rounded-[14px] border border-[var(--field-border)] bg-[var(--field)] px-3 py-2.5 leading-[1.45] text-text outline-none focus:border-accent focus:bg-[var(--field-focus)] focus:shadow-[0_0_0_3px_var(--accent-soft)] max-sm:text-[16px]"
         />
       </div>
+      {textOk && (
+        <div className="flex items-center justify-end gap-3">
+          <span className="mr-auto text-[11.5px] text-muted" aria-live="polite">
+            {saving
+              ? 'Saving…'
+              : changed.length > 0
+                ? `${changed.length === 1 ? '1 change' : `${changed.length} changes`} not saved yet`
+                : ''}
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary min-w-[96px] max-sm:min-h-11 max-sm:flex-1"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? <Loader2 size={14} className="spin" aria-hidden /> : <Check size={14} />}
+            Save
+          </button>
+        </div>
+      )}
     </aside>
   );
   if (!sheet) return panel;

@@ -12,6 +12,8 @@ const TYPES = [
   'alert',
   'mode',
   'resync',
+  // Without it a load added by someone else showed on the Save board only after a page reload.
+  'save.updated',
 ];
 
 export class StreamClient {

@@ -36,6 +36,15 @@ const signed = (n: number) => (n < 0 ? `-${formatMoney(-n)}` : formatMoney(n));
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const showDay = (d: string) => (d ? formatDayUS(d) : '—');
 
+/**
+ * A load's driver is the name chosen, or a team load names that driver ("DARREN DAILEY & DAVID
+ * RECOTTA" is a load of both). `name` is upper case.
+ */
+const hasDriver = (driver: string, name: string) => {
+  const d = driver.trim().toUpperCase();
+  return d === name || d.split(/[&/,]/).some((p) => p.trim() === name);
+};
+
 function KindChip({ kind }: { kind: SaveEntry['kind'] }) {
   return (
     <span
@@ -434,7 +443,7 @@ export function SaveBoardPage() {
     const load = filters.load.toLowerCase();
     return all.filter(
       (e) =>
-        (!filters.driver || e.driver.toUpperCase() === filters.driver) &&
+        (!filters.driver || hasDriver(e.driver, filters.driver)) &&
         (!load || e.load_id.toLowerCase().includes(load)) &&
         (!filters.from || e.day >= filters.from) &&
         (!filters.to || e.day <= filters.to) &&
@@ -455,30 +464,49 @@ export function SaveBoardPage() {
       net: Math.round((saved - added) * 100) / 100,
     };
   }, [rows]);
-  // Driver names in the Save board, all and per dispatcher: with a dispatcher chosen, the
-  // Driver name list has only the drivers of that dispatcher.
+  // The Driver name list. A dispatcher chosen (or a dispatcher's own page): only the drivers on
+  // that dispatcher's trucks today, not every name in its old loads (a driver who moved to
+  // another team is not listed). A dispatcher with no trucks now (archived) lists the names in
+  // its loads. All dispatchers: every driver on the board and every name in the Save board.
   const namesBy = useMemo(() => {
     const all = new Set<string>();
-    const by = new Map<string, Set<string>>();
-    for (const e of data?.entries ?? []) {
-      const n = e.driver.toUpperCase();
-      all.add(n);
-      let s = by.get(e.dispatcher_id);
-      if (!s) by.set(e.dispatcher_id, (s = new Set()));
+    const team = new Map<string, Set<string>>();
+    const loads = new Map<string, Set<string>>();
+    const add = (m: Map<string, Set<string>>, id: string, n: string) => {
+      let s = m.get(id);
+      if (!s) m.set(id, (s = new Set()));
       s.add(n);
+    };
+    for (const d of data?.drivers ?? []) {
+      const n = d.name.trim().toUpperCase();
+      if (!n) continue;
+      all.add(n);
+      add(team, d.dispatcher_id, n);
     }
-    return { all, by };
+    for (const e of data?.entries ?? []) {
+      const n = e.driver.trim().toUpperCase();
+      if (!n) continue;
+      all.add(n);
+      add(loads, e.dispatcher_id, n);
+    }
+    return { all, team, loads };
   }, [data]);
-  const namesOf = (dispatcher: string) =>
-    dispatcher ? (namesBy.by.get(dispatcher) ?? new Set<string>()) : namesBy.all;
+  const scope = admin ? filters.dispatcher : (user.dispatcher_id ?? '');
+  const namesOf = useCallback(
+    (dispatcher: string) =>
+      !dispatcher
+        ? namesBy.all
+        : (namesBy.team.get(dispatcher) ?? namesBy.loads.get(dispatcher) ?? new Set<string>()),
+    [namesBy],
+  );
   const driverOptions = useMemo(
     () => [
       { value: '', label: 'All drivers' },
-      ...[...(filters.dispatcher ? (namesBy.by.get(filters.dispatcher) ?? []) : namesBy.all)]
-        .sort()
+      ...[...namesOf(scope)]
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
         .map((n) => ({ value: n, label: n })),
     ],
-    [namesBy, filters.dispatcher],
+    [namesOf, scope],
   );
   const filtered = Object.values(filters).some(Boolean) || !!loadInput;
   const remove = async (e: SaveEntry) => {
