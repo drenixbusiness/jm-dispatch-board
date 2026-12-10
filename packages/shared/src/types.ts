@@ -256,7 +256,17 @@ export interface SaveBoardResponse {
   groups: { dispatcher_id: string; label: string }[];
   /** Active drivers of those groups, for the Driver name suggestions. */
   drivers: { name: string; unit: string; dispatcher_id: string }[];
-  sheet: { connected: boolean; pending: number; last_sync_at: string | null; error: string | null };
+  sheet: {
+    connected: boolean;
+    pending: number;
+    last_sync_at: string | null;
+    error: string | null;
+    /**
+     * Admin and CEO only: what to do when the board cannot use the sheet (not set on the server,
+     * not shared with the service account, not found). Null when nothing is needed.
+     */
+    hint: string | null;
+  };
 }
 
 /** What an import from the old Save Board found (dry run) or did. */

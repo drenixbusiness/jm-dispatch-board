@@ -23,6 +23,7 @@ import type { saveCreateSchema, savePatchSchema } from '@jm/shared';
 import { randomUUID } from 'node:crypto';
 import type { DB } from '../db.js';
 import {
+  errorStatus,
   withTimeout,
   type CellValue,
   type Schema$CellData,
@@ -207,6 +208,8 @@ export interface SaveBoardDeps {
 
 export class SaveBoard {
   private lastError: string | null = null;
+  /** HTTP status of the last failure (403: not shared with the service account). */
+  private lastErrorStatus: number | null = null;
   private lastSyncAt: string | null = null;
   private sheet1Checked = false;
   private adoptChecked = false;
@@ -274,11 +277,12 @@ export class SaveBoard {
         .sort((a, b) => b.day.localeCompare(a.day) || b.created_at.localeCompare(a.created_at)),
       groups,
       drivers,
-      sheet: this.status(),
+      sheet: this.status(admin),
     };
   }
 
-  status(): SaveBoardResponse['sheet'] {
+  /** `admin`: also say what to do when the board cannot use the sheet. */
+  status(admin = false): SaveBoardResponse['sheet'] {
     const pending = (
       this.d.db.prepare('SELECT COUNT(*) n FROM save_tabs WHERE dirty > 0').get() as { n: number }
     ).n;
@@ -287,7 +291,22 @@ export class SaveBoard {
       pending,
       last_sync_at: this.lastSyncAt,
       error: this.lastError,
+      hint: admin ? this.hint() : null,
     };
+  }
+
+  private hint(): string | null {
+    if (!this.sheetId)
+      return 'The server has no Save board sheet: add SHEET_SAVE_BOARD_ID to the server settings and restart the board.';
+    if (this.lastError === null) return null;
+    const s = this.lastErrorStatus;
+    if (s === 401 || s === 403)
+      return `The board cannot open the Save board sheet. Share it with ${
+        this.d.serviceEmail ?? 'the board’s service account'
+      } as Editor. The rows already in its tabs then appear here within a minute.`;
+    if (s === 404)
+      return 'The Save board sheet was not found. Check SHEET_SAVE_BOARD_ID in the server settings.';
+    return null;
   }
 
   private check(actor: Actor, groupId: string | null): void {
@@ -815,9 +834,11 @@ export class SaveBoard {
       }
       await this.dropEmptySheet1(spreadsheetId, tabs);
       this.lastError = null;
+      this.lastErrorStatus = null;
       this.lastSyncAt = this.d.now().toISOString();
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
+      this.lastErrorStatus = errorStatus(err);
     }
     return written;
   }

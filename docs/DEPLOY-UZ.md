@@ -243,6 +243,15 @@ sudo systemctl restart jm-board
 4. Tekshirish: biror dispetcher Save board'ga birinchi yukni qo'shgandan keyin 30 soniya ichida
    jadvalda shu dispetcher nomi bilan tab paydo bo'ladi. Bo'sh "Sheet1" o'zi o'chadi.
 
+Save board sahifasi bo'sh bo'lsa, CEO yoki admin bo'lib kiring. Sahifa tepasida qizil qutida nima
+qilish kerakligi yoziladi:
+
+- **"add SHEET_SAVE_BOARD_ID…"**: 2–3-qadamlar bajarilmagan.
+- **"Share it with … as Editor"**: jadval service account'ga ochilmagan. 1-qadamni bajaring.
+  Qutida email to'liq yoziladi. Bir daqiqa ichida tablardagi qatorlar sahifaga chiqadi; restart
+  kerak emas.
+- **"was not found"**: `SHEET_SAVE_BOARD_ID` noto'g'ri yozilgan.
+
 #### Eski Save Board'ni ko'chirish (bir marta)
 
 Eski "JM LLC Dispatch board" jadvalidagi **Save Board** tabini yangi board'ga ko'chirish uchun:

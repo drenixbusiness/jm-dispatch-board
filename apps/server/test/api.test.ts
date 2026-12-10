@@ -1368,9 +1368,24 @@ describe('CEO insights and admin metrics', () => {
       },
     });
     expect(add.status).toBe(201);
+    type View = {
+      entries: { load_id: string; amount: number }[];
+      sheet: { error: string | null; hint: string | null };
+    };
+    const view = async (auth: typeof ceo) =>
+      (await api.call('GET', '/api/save', { auth })).body as View;
+    // the sheet is not shared with the service account yet: admin and CEO are told what to do
+    api.fake.failNext(403, 1, 'any');
     await api.ctx.save.syncSheet();
-    type View = { entries: { load_id: string; amount: number }[] };
-    const mine = ((await api.call('GET', '/api/save', { auth: magnus })).body as View).entries;
+    const blocked = await view(ceo);
+    expect(blocked.entries.map((e) => e.load_id)).toEqual(['NEW1']);
+    expect(blocked.sheet.hint).toMatch(/Share it with .+ as Editor/);
+    expect((await view(magnus)).sheet).toMatchObject({ hint: null });
+    expect(blocked.sheet.error).toMatch(/permission/);
+    // shared: the next run brings the tab's rows in
+    await api.ctx.save.syncSheet();
+    expect((await view(ceo)).sheet).toMatchObject({ error: null, hint: null });
+    const mine = (await view(magnus)).entries;
     expect(mine.map((e) => e.load_id).sort()).toEqual(['', '6PH3205', '6SR7423', 'NEW1']);
     expect(api.fake.peek(IDS.save, `'${d1}'!A2:G6`).map((r) => [r[0] ?? '', r[6]])).toEqual([
       ['6PH3205', 50],

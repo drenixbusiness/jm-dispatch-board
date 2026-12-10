@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Coins,
   DollarSign,
   Gauge,
   History,
@@ -20,7 +21,6 @@ import {
   Monitor,
   Moon,
   Package,
-  PiggyBank,
   Search,
   Settings2,
   Sun,
@@ -314,7 +314,7 @@ function Sidebar({ onNavigate, className = '' }: { onNavigate?: () => void; clas
         )}
         {/* Dispatchers: own Save board; admin and CEO: every dispatcher's in one table. */}
         {can(me.user.role, 'save.view') && (
-          <NavItem to="/save" icon={<PiggyBank size={16} />} onNavigate={onNavigate}>
+          <NavItem to="/save" icon={<Coins size={16} />} onNavigate={onNavigate}>
             Save board
           </NavItem>
         )}

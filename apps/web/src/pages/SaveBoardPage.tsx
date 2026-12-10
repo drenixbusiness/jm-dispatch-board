@@ -350,6 +350,15 @@ export function SaveBoardPage() {
                   ? 'Writing to the sheet…'
                   : 'The sheet is up to date.')}
         </p>
+        {sheet?.hint && (
+          <div
+            className="mb-3 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger"
+            role="alert"
+            data-testid="save-sheet-hint"
+          >
+            {sheet.hint}
+          </div>
+        )}
         <section
           className="panel mb-3 flex flex-wrap items-end gap-x-3 gap-y-2 p-3"
           role="search"
@@ -474,9 +483,11 @@ export function SaveBoardPage() {
             </div>
             {rows.length === 0 ? (
               <Empty title={filtered ? 'No matching loads' : 'No loads yet'}>
-                {!filtered && mayAdd
-                  ? 'Add a load to record what you saved or added for the driver.'
-                  : null}
+                {!filtered && sheet?.hint
+                  ? 'The rows already in the Save board sheet come in once the board can open it.'
+                  : !filtered && mayAdd
+                    ? 'Add a load to record what you saved or added for the driver.'
+                    : null}
               </Empty>
             ) : (
               <>

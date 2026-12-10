@@ -38,6 +38,7 @@ export function registerTestRoutes(app: FastifyInstance, ctx: AppContext, fake: 
           z.literal(500),
           z.literal(503),
           z.literal(400),
+          z.literal(403),
           z.literal('timeout'),
         ]),
         times: z.number().default(1),

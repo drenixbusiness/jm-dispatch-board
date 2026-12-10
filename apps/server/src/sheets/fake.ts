@@ -55,7 +55,7 @@ interface FakeBook {
   sheets: FakeSheet[];
 }
 
-export type FailureKind = 429 | 500 | 503 | 400 | 'timeout' | 'timeout-before-apply';
+export type FailureKind = 429 | 500 | 503 | 400 | 403 | 'timeout' | 'timeout-before-apply';
 
 interface Failure {
   kind: FailureKind;
@@ -363,7 +363,10 @@ export class FakeSheets implements SheetsClient {
         return new Promise<T>(() => undefined);
       }
       if (f.kind === 'timeout-before-apply') return new Promise<T>(() => undefined);
-      throw apiError(f.kind, `Fake failure ${f.kind}`);
+      throw apiError(
+        f.kind,
+        f.kind === 403 ? 'The caller does not have permission' : `Fake failure ${f.kind}`,
+      );
     }
     if (!this.books.has(spreadsheetId)) throw apiError(404, 'Requested entity was not found.');
     return fn();
