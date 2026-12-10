@@ -76,17 +76,24 @@ export function records(
   return out;
 }
 
+/** The active cell of a truck deleted from the Drivers page (an older server reads it as FALSE). */
+export const TRUCK_DELETED = 'DELETED';
+
 export const parseTrucks = (g: Grid | undefined): Truck[] =>
   records(g, HEADERS.Trucks)
     .filter((r) => TRUCK_ID_RE.test(str(r.truck_id).trim()))
-    .map((r) => ({
-      truck_id: str(r.truck_id).trim(),
-      unit: normalizeUnit(str(r.unit)),
-      eq: cleanText(str(r.eq)),
-      dispatcher_id: cleanText(str(r.dispatcher_id)) || null,
-      sort_order: num(r.sort_order),
-      active: bool(r.active, true),
-    }));
+    .map((r) => {
+      const deleted = str(r.active).trim().toUpperCase() === TRUCK_DELETED;
+      return {
+        truck_id: str(r.truck_id).trim(),
+        unit: normalizeUnit(str(r.unit)),
+        eq: cleanText(str(r.eq)),
+        dispatcher_id: cleanText(str(r.dispatcher_id)) || null,
+        sort_order: num(r.sort_order),
+        active: !deleted && bool(r.active, true),
+        ...(deleted ? { deleted: true } : {}),
+      };
+    });
 
 export const parseDrivers = (g: Grid | undefined): Driver[] =>
   records(g, HEADERS.Drivers, NEW_COLUMNS.Drivers)

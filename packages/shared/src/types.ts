@@ -41,6 +41,11 @@ export interface Truck {
   dispatcher_id: string | null;
   sort_order: number;
   active: boolean;
+  /**
+   * Deleted from the Drivers page for good (an archived truck). The row stays in the Trucks tab
+   * ("DELETED" in the active column) so Gross history keeps its unit and the id is not reused.
+   */
+  deleted?: boolean;
 }
 
 export interface Driver {

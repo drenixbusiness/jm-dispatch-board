@@ -374,7 +374,8 @@ function RefTable({ def }: { def: KindDef }) {
             </button>
             {def.kind === 'trucks' && !isNew && (
               <p className="text-[12px] text-muted">
-                To archive a truck, untick Active. Trucks are never deleted.
+                To archive a truck, untick Active. An archived truck can be deleted for good on the
+                Drivers page (Show archived).
               </p>
             )}
           </form>

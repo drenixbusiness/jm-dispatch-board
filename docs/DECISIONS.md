@@ -183,6 +183,15 @@ Requested by the owner after M7. These replace the brief where they differ (the 
 - **Additional information.** Each driver has free-text notes, up to 300 characters, kept in a new `notes` column at the end of the Drivers tab. An older tab gets that header on the first driver save, so no setup run is needed. Dispatchers and updaters may also edit the notes of their own drivers.
 - **New dispatcher groups.** A new dispatcher group can be made in the New user form (**+ New group**). It goes at the end of the list. Two groups cannot share a name, in any letter case.
 
+## Drivers page: EQ and deleting from the archive (owner's request, 2026-12-10)
+
+- **EQ.** Admin and CEO change a truck's EQ after it was added. They click the EQ cell, type, and press Enter or click away; Esc cancels. The value goes to the Trucks tab, and the board's EQ column follows. Earlier EQ was set only when the truck was added.
+- **Deleting what no longer works.** Under **Show archived**, an archived truck has **Restore** and **Delete**. Delete removes the truck, and the drivers still on it, from the Drivers page for good. An active truck must be archived first (VAL-002).
+  - The drivers' rows in the Drivers tab are blanked.
+  - The truck's row stays in the Trucks tab with `DELETED` in the active column, for two reasons. Gross history stores entries by truck id, so it still finds the unit. A new truck never gets the same id.
+  - An older server reads `DELETED` as an archived truck. A deleted truck cannot be restored, changed or given a driver (VAL-004).
+- **Archived drivers without a truck.** These were hidden everywhere before. Under **Show archived** they now appear in "Drivers without a truck", with Restore and Delete.
+
 ## Gross when a truck moves to another dispatcher mid-week (owner's request, 2026-12-09)
 
 - **Moving a truck.** When Admin or the CEO changes a truck's dispatcher on the Drivers page, a dialog asks for the first day with the new dispatcher. The choice is Monday of this week up to today, and today is the default. The API takes `effective_day` with `dispatcher_id`. Without it the move starts today, and the server refuses another week or a future day (VAL-002).

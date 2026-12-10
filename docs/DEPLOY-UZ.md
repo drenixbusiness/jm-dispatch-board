@@ -168,6 +168,23 @@ Today hali eski ko'rinishda bo'lsa, `setup-sheets` hech narsani o'zgartirmaydi v
 daqiqa kutib, qayta ishga tushiring. Orqaga qaytarilsa (`rollback.sh`), eski versiya jadvalni eski
 ko'rinishda qayta yozadi; yangi versiya qayta o'rnatilganda u yana o'zi yangi ko'rinishga o'tkazadi.
 
+### 10.12.2026 yangilanishi: Drivers sahifasida EQ va arxivdan o'chirish
+
+Bu yangilanish uchun sozlama, `.env` yoki `setup-sheets` kerak emas: yangi versiyani qo'yish yetarli
+(`deploy/release.sh`). Keyin admin va CEO quyidagilarni qila oladi:
+
+- **EQ.** Drivers sahifasida EQ katagi bosiladi, qiymat yoziladi, Enter bosiladi yoki boshqa joy
+  bosiladi. Esc bekor qiladi. Board'dagi EQ ham yangilanadi.
+- **O'chirish.** Ishlamaydigan truck avval **Archive truck** bilan arxivlanadi. Keyin **Show archived**
+  yoqiladi va o'sha qatorda **Delete** bosiladi. Truck ham, undagi driverlar ham Drivers sahifasidan
+  butunlay ketadi. Gross tarixi saqlanadi. Trucks varag'ida qator qoladi: active ustunida `DELETED`
+  yoziladi, shuning uchun bu ID yangi truckka berilmaydi.
+- **Trucksiz arxivlangan driver.** Ular ilgari hech qayerda ko'rinmasdi. Endi **Show archived**
+  yoqilganda "Drivers without a truck" bo'limida **Restore** va **Delete** bilan chiqadi.
+
+Orqaga qaytarilsa (`rollback.sh`), eski versiya `DELETED` trucklarni oddiy arxivlangan truck deb
+o'qiydi: ular "Show archived"da yana ko'rinadi, board'ga esa chiqmaydi.
+
 ### Gross arxivini ulash (02.12.2026)
 
 Board Gross arxivini ("Gross archive Joshua Meuzelaar LLC") har 15 daqiqada **faqat o'qiydi** va

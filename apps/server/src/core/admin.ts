@@ -1,5 +1,6 @@
 /**
- * Admin/CEO actions: reference data, users, settings, mode. Archive instead of delete.
+ * Admin/CEO actions: reference data, users, settings, mode. Archive first; a driver, an account
+ * or an archived truck can then be deleted for good.
  * Each change is written to its Sheet tab first (synchronously), then memory, then SSE,
  * and recorded as an Events row (entity_type ref/user/setting/mode) through the outbox.
  */
@@ -44,6 +45,7 @@ import { HEADERS, TABS } from '../sheets/layout.js';
 import { applyProtections } from '../setup/setup.js';
 import { makeEvent, saveRow, type SyncEngine } from '../sync/engine.js';
 import { enqueue } from '../sync/outbox.js';
+import { TRUCK_DELETED } from '../sync/parse.js';
 import type { SheetOps } from '../sync/sheetops.js';
 import { hashPassword, tempPassword, verifyPassword } from '../auth/passwords.js';
 import type { Sessions } from '../auth/sessions.js';
@@ -195,8 +197,13 @@ export class AdminService {
       t.eq,
       t.dispatcher_id ?? '',
       t.sort_order,
-      B(t.active),
+      t.deleted ? TRUCK_DELETED : B(t.active),
     ]);
+  }
+
+  /** A truck the app still works with (a deleted one is only kept for Gross history). */
+  private truck(id: string): Truck | undefined {
+    return this.st.ref.trucks.find((t) => t.truck_id === id && !t.deleted);
   }
 
   async patchTruck(
@@ -204,7 +211,7 @@ export class AdminService {
     id: string,
     input: z.infer<typeof truckPatchRefSchema>,
   ): Promise<Truck> {
-    const cur = this.st.ref.trucks.find((t) => t.truck_id === id);
+    const cur = this.truck(id);
     if (!cur) throw new AppError('VAL-004');
     if (input.dispatcher_id && !this.st.dispatcher(input.dispatcher_id))
       throw new AppError('VAL-004');
@@ -304,6 +311,31 @@ export class AdminService {
     this.st.moves.set(truckId, kept);
   }
 
+  /**
+   * Delete an archived truck for good, with the drivers still on it: they leave the Drivers page.
+   * The Trucks row stays, marked DELETED, so Gross history keeps the unit and a new truck never
+   * gets this id; the drivers' rows are cleared (Gross history keeps their names).
+   */
+  async deleteTruck(actor: Actor, id: string): Promise<void> {
+    const cur = this.truck(id);
+    if (!cur) throw new AppError('VAL-004');
+    if (cur.active)
+      throw new AppError('VAL-002', {
+        field: 'active',
+        message: 'Archive the truck first. Only an archived truck can be deleted.',
+      });
+    const next: Truck = { ...cur, active: false, deleted: true };
+    await this.writeTruck(next);
+    Object.assign(cur, next);
+    this.st.rows.delete(id);
+    this.d.db.prepare('DELETE FROM trucks_state WHERE truck_id = ?').run(id);
+    const drivers = this.st.ref.drivers.filter((d) => d.truck_id === id);
+    for (const d of drivers) await this.clearDriver(actor, d);
+    const names = drivers.map((d) => d.name).join(', ');
+    this.audit(actor, 'ref', id, 'deleted', `unit ${cur.unit}${names ? ` (${names})` : ''}`, '');
+    this.changed('trucks', true);
+  }
+
   // ---------------- drivers
   private writeDriver(d: Driver): Promise<void> {
     return this.d.ops.upsertRow(
@@ -317,8 +349,7 @@ export class AdminService {
   }
 
   async createDriver(actor: Actor, input: z.infer<typeof driverCreateSchema>): Promise<Driver> {
-    if (input.truck_id && !this.st.ref.trucks.some((t) => t.truck_id === input.truck_id))
-      throw new AppError('VAL-004');
+    if (input.truck_id && !this.truck(input.truck_id)) throw new AppError('VAL-004');
     const d: Driver = {
       driver_id: nextId(
         'DR',
@@ -345,8 +376,7 @@ export class AdminService {
   ): Promise<Driver> {
     const cur = this.st.ref.drivers.find((d) => d.driver_id === id);
     if (!cur) throw new AppError('VAL-004');
-    if (input.truck_id && !this.st.ref.trucks.some((t) => t.truck_id === input.truck_id))
-      throw new AppError('VAL-004');
+    if (input.truck_id && !this.truck(input.truck_id)) throw new AppError('VAL-004');
     const next: Driver = {
       ...cur,
       ...(input.name !== undefined ? { name: cleanText(input.name) } : {}),
@@ -366,19 +396,23 @@ export class AdminService {
 
   /** Removes the driver's row (blanked, like a deleted user). Gross history keeps the name. */
   async deleteDriver(actor: Actor, id: string): Promise<void> {
-    const i = this.st.ref.drivers.findIndex((d) => d.driver_id === id);
-    const cur = this.st.ref.drivers[i];
+    const cur = this.st.ref.drivers.find((d) => d.driver_id === id);
     if (!cur) throw new AppError('VAL-004');
+    await this.clearDriver(actor, cur);
+    this.changed('drivers', true);
+  }
+
+  private async clearDriver(actor: Actor, d: Driver): Promise<void> {
     await this.d.ops.upsertRow(
       this.d.engine.ids.board,
       TABS.drivers,
-      id,
+      d.driver_id,
       HEADERS.Drivers.map(() => ''),
     );
-    this.st.ref.drivers.splice(i, 1);
-    const truck = cur.truck_id ? ` (${cur.truck_id})` : '';
-    this.audit(actor, 'ref', id, 'deleted', `${cur.name}${truck}`, '');
-    this.changed('drivers', true);
+    const i = this.st.ref.drivers.findIndex((x) => x.driver_id === d.driver_id);
+    if (i >= 0) this.st.ref.drivers.splice(i, 1);
+    const truck = d.truck_id ? ` (${d.truck_id})` : '';
+    this.audit(actor, 'ref', d.driver_id, 'deleted', `${d.name}${truck}`, '');
   }
 
   // ---------------- dispatchers

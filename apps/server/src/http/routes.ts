@@ -536,7 +536,9 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
             setting_key,
             setting_value,
           }))
-        : r[kind];
+        : kind === 'trucks'
+          ? r.trucks.filter((t) => !t.deleted) // kept only for Gross history
+          : r[kind];
     return reply.send({ items: data });
   });
 
@@ -603,6 +605,14 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
     const u = need(req, 'ref.manage');
     const { id } = z.object({ id: z.string().max(40) }).parse(req.params);
     await admin.deleteDriver(u, id);
+    return reply.status(204).send();
+  });
+
+  // ... and an archived truck with the drivers still on it. Its Gross history stays.
+  app.delete('/api/ref/trucks/:id', { config: mutLimit }, async (req, reply) => {
+    const u = need(req, 'ref.manage');
+    const { id } = z.object({ id: z.string().max(40) }).parse(req.params);
+    await admin.deleteTruck(u, id);
     return reply.status(204).send();
   });
 

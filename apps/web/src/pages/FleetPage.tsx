@@ -1,14 +1,15 @@
 /**
  * Drivers: every truck with its drivers, grouped by dispatcher.
  * Admin and CEO: add a driver (on a new truck or an existing one) and attach it to a dispatcher;
- * move a truck to another dispatcher; edit a driver, move them to another truck or out of the
- * group; archive or delete a driver; archive a truck.
+ * move a truck to another dispatcher; change a truck's EQ in place; edit a driver, move them to
+ * another truck or out of the group; archive or delete a driver; archive a truck, and delete an
+ * archived truck (with its drivers) for good.
  * Dispatchers and updaters: only their own groups, and only a driver's name and phone.
  * Writes go to the Trucks / Drivers tabs; the board picks the change up at once.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, UserPlus } from 'lucide-react';
-import { Fragment, useState, type FormEvent } from 'react';
+import { Pencil, Plus, UserPlus } from 'lucide-react';
+import { Fragment, useRef, useState, type FormEvent } from 'react';
 import {
   addDays,
   businessDay,
@@ -31,11 +32,78 @@ import { useLive } from '../lib/live';
 import { useToast } from '../lib/toast';
 import { useDispatchers } from './AdminUsers';
 
-function useRef<T>(kind: 'trucks' | 'drivers') {
+function useRefList<T>(kind: 'trucks' | 'drivers') {
   return useQuery({
     queryKey: ['ref', kind],
     queryFn: () => api<{ items: T[] }>('GET', `/ref/${kind}`),
   });
+}
+
+/**
+ * EQ of a truck. Admin and CEO click it to change it in place: Enter or leaving the field saves,
+ * Esc cancels. The board's EQ column follows.
+ */
+function EqCell({ truck, onSaved }: { truck: Truck; onSaved: () => Promise<unknown> }) {
+  const toast = useToast();
+  const formatError = useErrorText();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(truck.eq);
+  const busy = useRef(false);
+  const cancelled = useRef(false);
+  const save = async () => {
+    if (busy.current || cancelled.current) return;
+    const next = value.trim();
+    if (next === truck.eq) return setEditing(false);
+    busy.current = true;
+    try {
+      await api('PATCH', `/ref/trucks/${truck.truck_id}`, { eq: next });
+      await onSaved();
+      toast({ title: `Unit ${truck.unit}: EQ ${next || 'cleared'}`, tone: 'ok' });
+      setEditing(false);
+    } catch (x) {
+      toast({ title: 'EQ not saved', description: formatError(x), tone: 'error' });
+    } finally {
+      busy.current = false;
+    }
+  };
+  if (!editing)
+    return (
+      <button
+        type="button"
+        className="group -mx-1.5 inline-flex min-w-[36px] items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-left hover:bg-[var(--chip)]"
+        aria-label={`Edit EQ of unit ${truck.unit}`}
+        title="Edit EQ"
+        onClick={() => {
+          cancelled.current = false;
+          setValue(truck.eq);
+          setEditing(true);
+        }}
+      >
+        {truck.eq || <span className="text-muted">—</span>}
+        <Pencil size={11} className="shrink-0 opacity-0 group-hover:opacity-60" aria-hidden />
+      </button>
+    );
+  return (
+    <input
+      className="input input-sm w-[70px]"
+      aria-label={`EQ of unit ${truck.unit}`}
+      list="eq-options"
+      maxLength={40}
+      autoFocus
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          void save();
+        } else if (e.key === 'Escape') {
+          cancelled.current = true;
+          setEditing(false);
+        }
+      }}
+    />
+  );
 }
 
 function AddDriverForm({
@@ -651,8 +719,8 @@ export function FleetPage() {
   const manage = can(me.user.role, 'ref.manage');
   const disp = useDispatchers();
   const { board } = useLive();
-  const trucks = useRef<Truck>('trucks');
-  const drivers = useRef<Driver>('drivers');
+  const trucks = useRefList<Truck>('trucks');
+  const drivers = useRefList<Driver>('drivers');
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState('');
   const [showArchived, setShowArchived] = useState(false);
@@ -663,12 +731,19 @@ export function FleetPage() {
   } | null>(null);
   const [editing, setEditing] = useState<Driver | null>(null);
   const [deleting, setDeleting] = useState<Driver | null>(null);
+  // An archived truck to delete for good, with the drivers still on it.
+  const [dropping, setDropping] = useState<{ truck: Truck; drivers: Driver[] } | null>(null);
   const [moving, setMoving] = useState<{ truck: Truck; to: string | null } | null>(null);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['ref'] });
     void qc.invalidateQueries({ queryKey: ['board'] });
   };
+  const eqSaved = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['ref', 'trucks'] }),
+      qc.invalidateQueries({ queryKey: ['board'] }),
+    ]);
   const patch = async (kind: 'trucks' | 'drivers', id: string, body: Record<string, unknown>) => {
     try {
       await api('PATCH', `/ref/${kind}/${id}`, body);
@@ -682,6 +757,15 @@ export function FleetPage() {
     try {
       await api('DELETE', `/ref/drivers/${d.driver_id}`);
       toast({ title: `${d.name} deleted`, tone: 'ok' });
+      refresh();
+    } catch (e) {
+      toast({ title: 'Not deleted', description: formatError(e), tone: 'error' });
+    }
+  };
+  const removeTruck = async (t: Truck) => {
+    try {
+      await api('DELETE', `/ref/trucks/${t.truck_id}`);
+      toast({ title: `Unit ${t.unit} deleted`, tone: 'ok' });
       refresh();
     } catch (e) {
       toast({ title: 'Not deleted', description: formatError(e), tone: 'error' });
@@ -722,7 +806,9 @@ export function FleetPage() {
       .map((d) => ({ id: d.dispatcher_id as string | null, label: d.label })),
     { id: null, label: 'No dispatcher (UPCOMING)' },
   ];
-  const unassigned = allDrivers.filter((d) => d.active && !d.truck_id);
+  // With "Show archived": also archived drivers who have no truck, so they can be deleted.
+  const unassigned = allDrivers.filter((d) => (d.active || showArchived) && !d.truck_id);
+  const eqOptions = [...new Set(allTrucks.map((t) => t.eq).filter(Boolean))].sort();
 
   return (
     <>
@@ -775,25 +861,44 @@ export function FleetPage() {
             </div>
             <ul className="flex flex-col gap-1">
               {unassigned.map((d) => (
-                <li key={d.driver_id} className="flex items-center gap-2">
+                <li
+                  key={d.driver_id}
+                  className={`flex items-center gap-2 ${d.active ? '' : 'opacity-60'}`}
+                >
                   <span className="min-w-0 flex-1 truncate">
-                    <span className="font-medium">{d.name}</span>
+                    <span className={`font-medium ${d.active ? '' : 'line-through'}`}>
+                      {d.name}
+                    </span>
+                    {!d.active && <span className="text-muted"> (archived)</span>}
                     {d.phone && <span className="mono text-muted"> · {formatPhone(d.phone)}</span>}
                     {d.notes && <span className="text-muted"> · {d.notes}</span>}
                   </span>
-                  <button
-                    className="btn btn-sm"
-                    aria-label={`Edit ${d.name}`}
-                    onClick={() => setEditing(d)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => setArchive({ kind: 'drivers', id: d.driver_id, name: d.name })}
-                  >
-                    Archive
-                  </button>
+                  {d.active ? (
+                    <>
+                      <button
+                        className="btn btn-sm"
+                        aria-label={`Edit ${d.name}`}
+                        onClick={() => setEditing(d)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() =>
+                          setArchive({ kind: 'drivers', id: d.driver_id, name: d.name })
+                        }
+                      >
+                        Archive
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => void patch('drivers', d.driver_id, { active: true })}
+                    >
+                      Restore
+                    </button>
+                  )}
                   <button
                     className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
                     aria-label={`Delete ${d.name}`}
@@ -864,7 +969,9 @@ export function FleetPage() {
                           ))}
                         </td>
                         <td className="mono align-top">{t.unit}</td>
-                        <td className="align-top">{t.eq}</td>
+                        <td className="align-top">
+                          {manage && t.active ? <EqCell truck={t} onSaved={eqSaved} /> : t.eq}
+                        </td>
                         <td className="mono whitespace-nowrap align-top">
                           {formatPhone(ds.find((d) => d.phone)?.phone ?? '')}
                         </td>
@@ -964,12 +1071,21 @@ export function FleetPage() {
                                 Archive truck
                               </button>
                             ) : (
-                              <button
-                                className="btn btn-sm"
-                                onClick={() => void patch('trucks', t.truck_id, { active: true })}
-                              >
-                                <Plus size={12} /> Restore
-                              </button>
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  className="btn btn-sm"
+                                  onClick={() => void patch('trucks', t.truck_id, { active: true })}
+                                >
+                                  <Plus size={12} /> Restore
+                                </button>
+                                <button
+                                  className="btn btn-sm !border-transparent !bg-transparent text-danger hover:!bg-danger-soft"
+                                  aria-label={`Delete unit ${t.unit}`}
+                                  onClick={() => setDropping({ truck: t, drivers: ds })}
+                                >
+                                  Delete
+                                </button>
+                              </div>
                             )}
                           </td>
                         )}
@@ -982,6 +1098,11 @@ export function FleetPage() {
           );
         })}
       </div>
+      <datalist id="eq-options">
+        {eqOptions.map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
       <Modal open={adding} onOpenChange={setAdding} title="Add driver" wide>
         <AddDriverForm
           dispatchers={dispatchers}
@@ -1056,6 +1177,21 @@ export function FleetPage() {
         hide a driver only for a while, use Archive.
       </Confirm>
       <Confirm
+        open={dropping !== null}
+        title={`Delete unit ${dropping?.truck.unit ?? ''}?`}
+        action="Delete"
+        onCancel={() => setDropping(null)}
+        onConfirm={() => {
+          if (dropping) void removeTruck(dropping.truck);
+          setDropping(null);
+        }}
+      >
+        {dropping && dropping.drivers.length > 0
+          ? `Unit ${dropping.truck.unit} and ${dropping.drivers.map((d) => d.name).join(' & ')} leave the Drivers page for good and cannot be restored.`
+          : `Unit ${dropping?.truck.unit ?? ''} leaves the Drivers page for good and cannot be restored.`}{' '}
+        Gross history keeps them.
+      </Confirm>
+      <Confirm
         open={archive !== null}
         title={`Archive ${archive?.name ?? ''}?`}
         action="Archive"
@@ -1066,7 +1202,7 @@ export function FleetPage() {
         }}
       >
         {archive?.kind === 'trucks'
-          ? 'The truck leaves the board. Its Gross history stays. You can restore it later.'
+          ? 'The truck leaves the board. Its Gross history stays. Under "Show archived" you can restore it later, or delete it for good.'
           : 'The driver is hidden from the board. You can restore them later.'}
       </Confirm>
     </>

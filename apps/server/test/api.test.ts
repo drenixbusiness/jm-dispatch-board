@@ -1939,6 +1939,63 @@ describe('admin', () => {
     expect(api.ctx.state.rows.has('T011')).toBe(false);
   });
 
+  it('EQ changes after the truck was added; an archived truck is deleted with its drivers', async () => {
+    const api = await makeApi();
+    const [ceo, magnus] = await Promise.all(['ceo', 'magnus'].map((u) => api.login(u)));
+    type T = { truck_id: string; eq: string };
+    type D = { driver_id: string; name: string; truck_id: string | null };
+    const list = async <X>(kind: string) =>
+      ((await api.call('GET', `/api/ref/${kind}`, { auth: ceo })).body as { items: X[] }).items;
+    const truck = (auth: typeof ceo, id: string, body: object) =>
+      api.call('PATCH', `/api/ref/trucks/${id}`, { auth, body });
+    const drop = (auth: typeof ceo, id: string) =>
+      api.call('DELETE', `/api/ref/trucks/${id}`, { auth });
+
+    // EQ: the CEO changes it, the Trucks tab and the board follow; a dispatcher may not
+    const eq = await truck(ceo, 'T002', { eq: ' F ' }); // was R
+    expect(eq.status).toBe(200);
+    expect((eq.body as { item: T }).item.eq).toBe('F');
+    expect(api.fake.peek(IDS.board, "'Trucks'!A1:F20").find((r) => r[0] === 'T002')?.[2]).toBe('F');
+    expect(api.ctx.state.rows.get('T002')?.eq).toBe('F');
+    expect(code(await truck(magnus, 'T002', { eq: 'V' }))).toBe('PERM-003');
+
+    // T003 is a team (Driver 3 & Team Mate). An active truck is archived first.
+    expect(code(await drop(ceo, 'T003'))).toBe('VAL-002');
+    expect((await truck(ceo, 'T003', { active: false })).status).toBe(200);
+    expect(code(await drop(magnus, 'T003'))).toBe('PERM-003');
+    expect((await list<D>('drivers')).filter((d) => d.truck_id === 'T003')).toHaveLength(2);
+    expect((await drop(ceo, 'T003')).status).toBe(204);
+
+    // gone from the Drivers page with both drivers, also after the next read of the sheet
+    const gone = async () => {
+      expect((await list<T>('trucks')).some((t) => t.truck_id === 'T003')).toBe(false);
+      expect((await list<D>('drivers')).some((d) => d.truck_id === 'T003')).toBe(false);
+    };
+    await gone();
+    await api.ctx.engine.readOnce();
+    await gone();
+    // the Trucks row stays, marked DELETED: Gross history keeps unit 7748, the id is not reused
+    const trucks = api.fake.peek(IDS.board, "'Trucks'!A1:F20");
+    expect(trucks.find((r) => r[0] === 'T003')?.[5]).toBe('DELETED');
+    expect(api.ctx.state.ref.trucks.find((t) => t.truck_id === 'T003')).toMatchObject({
+      active: false,
+      deleted: true,
+    });
+    const drivers = api.fake.peek(IDS.board, "'Drivers'!A1:F20");
+    expect(drivers.some((r) => r[0] === 'DR003' || r[0] === 'DR099')).toBe(false);
+
+    // it cannot be restored, deleted again or given a driver
+    expect(code(await truck(ceo, 'T003', { active: true }))).toBe('VAL-004');
+    expect(code(await drop(ceo, 'T003'))).toBe('VAL-004');
+    const add = (body: object) => api.call('POST', '/api/ref/drivers', { auth: ceo, body });
+    expect(code(await add({ name: 'New', truck_id: 'T003' }))).toBe('VAL-004');
+    const next = await api.call('POST', '/api/ref/trucks', {
+      auth: ceo,
+      body: { unit: '77', eq: 'V', dispatcher_id: 'D1' },
+    });
+    expect((next.body as { item: T }).item.truck_id).toBe('T011');
+  });
+
   it('admin sync/events views', async () => {
     const api = await makeApi();
     const ceo = await api.login('ceo');
